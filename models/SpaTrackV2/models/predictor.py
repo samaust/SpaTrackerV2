@@ -4,19 +4,19 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
+import os
+from pathlib import Path
+from typing import Literal, Optional, Union
+
+import cv2
+import decord
+import numpy as np
 import torch
 import torch.nn.functional as F
-
-from tqdm import tqdm
-from models.SpaTrackV2.models.SpaTrack import SpaTrack2
-from typing import Literal
-import numpy as np
-from pathlib import Path
-from typing import Union, Optional
-import cv2
-import os
-import decord
 from huggingface_hub import PyTorchModelHubMixin  # used for model hub
+from tqdm import tqdm
+
+from models.SpaTrackV2.models.SpaTrack import SpaTrack2
 
 class Predictor(torch.nn.Module, PyTorchModelHubMixin):
     def __init__(self, args=None):

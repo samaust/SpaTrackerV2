@@ -4,10 +4,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from einops import einsum, rearrange, repeat
-from jaxtyping import Float, Int64
-from torch import Tensor, nn
+from einops import rearrange, repeat
+from jaxtyping import Float
+from torch import Tensor
 
+from models.SpaTrackV2.models.blocks import bilinear_sampler
 from models.SpaTrackV2.models.tracker3D.delta_utils.blocks import (
     Attention,
     AttnBlock,
@@ -19,8 +20,6 @@ from models.SpaTrackV2.models.tracker3D.delta_utils.blocks import (
     cam2pix,
     pix2cam,
 )
-
-from models.SpaTrackV2.models.blocks import bilinear_sampler
 
 def get_grid(height, width, shape=None, dtype="torch", device="cpu", align_corners=True, normalize=True):
     H, W = height, width

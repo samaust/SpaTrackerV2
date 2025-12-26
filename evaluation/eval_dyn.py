@@ -1,29 +1,23 @@
-import pycolmap
-from models.SpaTrackV2.models.predictor import Predictor
-import yaml
-import easydict
+import argparse
+import glob
 import os
-import numpy as np
+
 import cv2
+import decord
+import numpy as np
 import torch
 import torchvision.transforms as T
-from PIL import Image
-import io
-import moviepy.editor as mp
-from models.SpaTrackV2.utils.visualizer import Visualizer
-import tqdm
-from models.SpaTrackV2.models.utils import get_points_on_a_grid
-import glob
 from rich import print
-import argparse
-import decord
-from models.SpaTrackV2.models.vggt4track.models.vggt_moe import VGGT4Track
-from models.SpaTrackV2.models.vggt4track.utils.load_fn import preprocess_image
-from models.SpaTrackV2.models.vggt4track.utils.pose_enc import pose_encoding_to_extri_intri
 import tqdm
+
 from models.moge.train.losses import (
     affine_invariant_global_loss,
 )
+from models.SpaTrackV2.models.predictor import Predictor
+from models.SpaTrackV2.models.utils import get_points_on_a_grid
+from models.SpaTrackV2.models.vggt4track.models.vggt_moe import VGGT4Track
+from models.SpaTrackV2.models.vggt4track.utils.load_fn import preprocess_image
+from models.SpaTrackV2.utils.visualizer import Visualizer
 
 
 def parse_args():

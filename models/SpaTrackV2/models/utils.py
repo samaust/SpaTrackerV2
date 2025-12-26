@@ -6,21 +6,18 @@
 
 # Modified from https://github.com/facebookresearch/PoseDiffusion
 
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-
-from typing import Optional, Tuple, Union, List
-from einops import rearrange, repeat
+from enum import Enum
+from typing import Dict, List, Literal, Optional, Tuple, Union
+import torch.utils.data.distributed as dist
 
 import cv2
 import numpy as np
-
-# from torchmetrics.functional.regression import pearson_corrcoef
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
 from easydict import EasyDict as edict
-from enum import Enum
-import torch.utils.data.distributed as dist
-from typing import Literal, Union, List, Tuple, Dict
+from einops import rearrange, repeat
+
 from models.monoD.depth_anything_v2.util.transform import Resize
 from models.SpaTrackV2.utils.model_utils import sample_features5d
 EPS = 1e-9

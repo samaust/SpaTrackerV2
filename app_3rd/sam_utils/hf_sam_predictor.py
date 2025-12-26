@@ -1,12 +1,13 @@
 import gc
+import warnings
+from typing import List, Optional, Tuple, Union
+
+import cv2
 import numpy as np
 import torch
-from typing import Optional, Tuple, List, Union
-import warnings
-import cv2
 try:
-    from transformers import SamModel, SamProcessor
     from huggingface_hub import hf_hub_download
+    from transformers import SamModel, SamProcessor
     HF_AVAILABLE = True
 except ImportError:
     HF_AVAILABLE = False

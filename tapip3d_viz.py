@@ -1,23 +1,22 @@
 # Copyright (c) TAPIP3D team(https://tapip3d.github.io/)
 
-import os
-import numpy as np
-import cv2
-import json
-import struct
-import zlib
 import argparse
-from einops import rearrange
-from pathlib import Path
-import shutil
-from tempfile import TemporaryDirectory
-import http.server
-import socketserver
-import socket
-import sys
-from http.server import SimpleHTTPRequestHandler
-from socketserver import ThreadingTCPServer
 import base64
+import json
+import os
+import shutil
+import socket
+import struct
+import sys
+import zlib
+from http.server import SimpleHTTPRequestHandler
+from pathlib import Path
+from socketserver import ThreadingTCPServer
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+from einops import rearrange
 
 viz_html_path = Path(__file__).parent / "viz.html"
 DEFAULT_PORT = 8000

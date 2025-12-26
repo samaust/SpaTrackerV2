@@ -4,19 +4,21 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from torch.cuda.amp import autocast
-from einops import rearrange
 import collections
 from functools import partial
 from itertools import repeat
+from typing import Tuple, Union
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
 import torchvision.models as tvm
-from torch.utils.checkpoint import checkpoint
-from models.monoD.depth_anything.dpt import DPTHeadEnc, DPTHead
-from typing import Union, Tuple
+from einops import rearrange
 from torch import Tensor
+from torch.cuda.amp import autocast
+from torch.utils.checkpoint import checkpoint
+
+from models.monoD.depth_anything.dpt import DPTHead, DPTHeadEnc
 
 # From PyTorch internals
 def _ntuple(n):

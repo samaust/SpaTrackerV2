@@ -1,22 +1,21 @@
-from models.SpaTrackV2.models.predictor import Predictor
-import yaml
-import easydict
+import argparse
+import glob
 import os
-import numpy as np
+import yaml
+
 import cv2
+import decord
+import easydict
+import numpy as np
 import torch
 import torchvision.transforms as T
-from PIL import Image
-import io
-import moviepy.editor as mp
-from models.SpaTrackV2.utils.visualizer import Visualizer
-import tqdm
-from models.SpaTrackV2.models.utils import get_points_on_a_grid
-import glob
-from rich import print
-import argparse
-import decord
 from huggingface_hub import hf_hub_download
+from rich import print
+import tqdm
+
+from models.SpaTrackV2.models.predictor import Predictor
+from models.SpaTrackV2.models.utils import get_points_on_a_grid
+from models.SpaTrackV2.utils.visualizer import Visualizer
 
 config = {
     "ckpt_dir": "Yuxihenry/SpatialTrackerCkpts",  # HuggingFace repo ID

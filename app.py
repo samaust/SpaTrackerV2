@@ -1,46 +1,41 @@
-import gradio as gr
-import os
-import json
-import numpy as np
-import cv2
+import atexit
 import base64
-import time
-import tempfile
-import shutil
 import glob
-import threading
-import subprocess
+import json
+import logging
+import os
+import shutil
 import struct
+import tempfile
+import threading
+import time
+import uuid
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from einops import rearrange
 from typing import List, Tuple, Union
+
+import cv2
+import gradio as gr
+import numpy as np
+import torch
+from einops import rearrange
 try:
     import spaces   
 except ImportError:
     # Fallback for local development
     def spaces(func):
         return func
-import torch
-import logging
-from concurrent.futures import ThreadPoolExecutor
-import atexit
-import uuid
+
+from app_3rd.sam_utils.inference import get_sam_predictor, run_inference
+from app_3rd.spatrack_utils.infer_track import get_tracker_predictor, run_tracker, get_points_on_a_grid
+from models.SpaTrackV2.models.predictor import Predictor
 from models.SpaTrackV2.models.vggt4track.models.vggt_moe import VGGT4Track
 from models.SpaTrackV2.models.vggt4track.utils.load_fn import preprocess_image
-from models.SpaTrackV2.models.predictor import Predictor
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-# Import custom modules with error handling
-try:
-    from app_3rd.sam_utils.inference import SamPredictor, get_sam_predictor, run_inference
-    from app_3rd.spatrack_utils.infer_track import get_tracker_predictor, run_tracker, get_points_on_a_grid
-except ImportError as e:
-    logger.error(f"Failed to import custom modules: {e}")
-    raise
 
 # Constants
 MAX_FRAMES_OFFLINE = 80
@@ -81,8 +76,6 @@ def create_user_temp_dir():
     delete_later(temp_dir, delay=600)
     
     return temp_dir
-
-from huggingface_hub import hf_hub_download
 
 vggt4track_model = VGGT4Track.from_pretrained("Yuxihenry/SpatialTrackerV2_Front")
 vggt4track_model.eval()
@@ -126,8 +119,8 @@ def gpu_run_inference(predictor_arg, image, points, boxes):
 @spaces.GPU
 def gpu_run_tracker(tracker_model_arg, tracker_viser_arg, temp_dir, video_name, grid_size, vo_points, fps, mode="offline"):
     """GPU-accelerated tracking"""
-    import torchvision.transforms as T
     import decord
+    import torchvision.transforms as T
     
     if tracker_model_arg is None or tracker_viser_arg is None:
         print("Initializing tracker models inside GPU function...")

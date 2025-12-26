@@ -6,27 +6,28 @@ SpaTrackerV2, which is an unified model to estimate 'intrinsic',
 Contact: DM yuxixiao@zju.edu.cn
 """
 
+import copy
 import os
-import numpy as np
-from typing import Literal, Union, List, Tuple, Dict
+import random
+from functools import partial
+from typing import Dict, List, Literal, Tuple, Union
+
 import cv2
+import kornia
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-# from depth anything v2
-from huggingface_hub import PyTorchModelHubMixin  # used for model hub
 from einops import rearrange
+from huggingface_hub import PyTorchModelHubMixin  # used for model hub
+import utils3d
+
 from models.monoD.depth_anything_v2.dpt import DepthAnythingV2
 from models.moge.model.v1 import MoGeModel
-import copy 
-from functools import partial
 from models.SpaTrackV2.models.tracker3D.TrackRefiner import TrackRefiner3D
-import kornia
-from models.SpaTrackV2.utils.model_utils import sample_features5d
-import utils3d
 from models.SpaTrackV2.models.tracker3D.spatrack_modules.utils import depth_to_points_colmap, get_nth_visible_time_index
 from models.SpaTrackV2.models.utils import pose_enc2mat, matrix_to_quaternion, get_track_points, normalize_rgb
-import random
+from models.SpaTrackV2.utils.model_utils import sample_features5d
 
 class SpaTrack2(nn.Module, PyTorchModelHubMixin):
     def __init__(
