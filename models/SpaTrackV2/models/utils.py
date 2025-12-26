@@ -887,7 +887,10 @@ def vis_result(rgbs, poses_pred, poses_gt,
     T_gt_c2w = (-R_gt_c2w @ T_gt[:, :, None]).squeeze(-1)
     R_pred_c2w = R_pred.permute(0,2,1)
     T_pred_c2w = (-R_pred_c2w @ T_pred[:, :, None]).squeeze(-1)
-    with torch.cuda.amp.autocast(enabled=False):
+    # Get device from input tensors
+    device = R_gt.device
+    device_type = "cuda" if device.type == "cuda" else "cpu"
+    with torch.autocast(device_type=device_type, enabled=False):
         pick_idx = torch.randperm(S)[:min(24, S)] 
         # pick_idx = [1]
         #NOTE: very strange that the camera need C2W Rotation and W2C translation as input

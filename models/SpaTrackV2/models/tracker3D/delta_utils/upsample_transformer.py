@@ -83,7 +83,10 @@ class RelativeAttention(nn.Module):
         v = self._linear_projection(context, self.value_size, self.value_proj)  # [T, H, V]
 
         if self.flash:
-            with torch.autocast(device_type="cuda", enabled=True):
+            # Get device from input tensor
+            device = x.device
+            device_type = "cuda" if device.type == "cuda" else "cpu"
+            with torch.autocast(device_type=device_type, enabled=True):
                 x = flash_attn_func(q.half(), k.half(), v.half())
                 x = x.reshape(B, N1, C)
             x = x.float()

@@ -125,9 +125,7 @@ def normalize_single(d):
 
 def normalize(d):
     # d is B x whatever. normalize within each element of the batch
-    out = torch.zeros(d.size())
-    if d.is_cuda:
-        out = out.cuda()
+    out = torch.zeros(d.size(), device=d.device)
     B = list(d.size())[0]
     for b in list(range(B)):
         out[b] = normalize_single(d[b])

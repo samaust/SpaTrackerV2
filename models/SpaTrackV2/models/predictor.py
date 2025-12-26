@@ -44,23 +44,35 @@ class Predictor(torch.nn.Module, PyTorchModelHubMixin):
         video: this could be a path to a video, a tensor of shape (T, C, H, W) or a numpy array of shape (T, C, H, W)
         queries: (B, N, 2)
         """
+        # Get device from model parameters
+        device = next(self.parameters()).device
 
         if isinstance(video, str):
             video = decord.VideoReader(video)
             video = video[::fps].asnumpy()  # Convert to numpy array
             video = np.array(video)  # Ensure numpy array
-            video = torch.from_numpy(video).permute(0, 3, 1, 2).float()
+            video = torch.from_numpy(video).permute(0, 3, 1, 2).float().to(device)
         elif isinstance(video, np.ndarray):
-            video = torch.from_numpy(video).float()
+            video = torch.from_numpy(video).float().to(device)
+        elif isinstance(video, torch.Tensor):
+            video = video.to(device)
 
         if isinstance(depth, np.ndarray):
-            depth = torch.from_numpy(depth).float()
+            depth = torch.from_numpy(depth).float().to(device)
+        elif isinstance(depth, torch.Tensor) and depth.device != device:
+            depth = depth.to(device)
         if isinstance(intrs, np.ndarray):
-            intrs = torch.from_numpy(intrs).float()
+            intrs = torch.from_numpy(intrs).float().to(device)
+        elif isinstance(intrs, torch.Tensor) and intrs.device != device:
+            intrs = intrs.to(device)
         if isinstance(extrs, np.ndarray):
-            extrs = torch.from_numpy(extrs).float()
+            extrs = torch.from_numpy(extrs).float().to(device)
+        elif isinstance(extrs, torch.Tensor) and extrs.device != device:
+            extrs = extrs.to(device)
         if isinstance(unc_metric, np.ndarray):
-            unc_metric = torch.from_numpy(unc_metric).float()
+            unc_metric = torch.from_numpy(unc_metric).float().to(device)
+        elif isinstance(unc_metric, torch.Tensor) and unc_metric.device != device:
+            unc_metric = unc_metric.to(device)
 
         T_, C, H, W = video.shape
         step_slide = self.S_wind - self.overlap

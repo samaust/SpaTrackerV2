@@ -23,10 +23,14 @@ def parse_args():
     parser.add_argument("--grid_size", type=int, default=10)
     parser.add_argument("--vo_points", type=int, default=756)
     parser.add_argument("--fps", type=int, default=1)
-    return parser.parse_args()
+    parser.add_argument("--device", type=str, default="cuda", choices=["cuda", "cpu"],
+                        help="Device to use for inference: 'cuda' or 'cpu'")
+    args = parser.parse_args()
+    return args
 
 if __name__ == "__main__":
     args = parse_args()
+    device = args.device
     out_dir = args.data_dir + "/results"
     # fps
     fps = int(args.fps)
@@ -34,7 +38,7 @@ if __name__ == "__main__":
     
     vggt4track_model = VGGT4Track.from_pretrained("Yuxihenry/SpatialTrackerV2_Front")
     vggt4track_model.eval()
-    vggt4track_model = vggt4track_model.to("cuda")
+    vggt4track_model = vggt4track_model.to(device)
 
     if args.data_type == "RGBD":
         npz_dir = args.data_dir + f"/{args.video_name}.npz"
@@ -42,13 +46,25 @@ if __name__ == "__main__":
         #TODO: tapip format
         video_tensor = data_npz_load["video"] * 255
         video_tensor = torch.from_numpy(video_tensor)
-        video_tensor = video_tensor[::fps]
+        video_tensor = video_tensor[::fps].to(device)
         depth_tensor = data_npz_load["depths"]
         depth_tensor = depth_tensor[::fps]
+        if isinstance(depth_tensor, torch.Tensor):
+            depth_tensor = depth_tensor.to(device)
+        else:
+            depth_tensor = torch.from_numpy(depth_tensor).to(device) if depth_tensor is not None else None
         intrs = data_npz_load["intrinsics"]
         intrs = intrs[::fps]
+        if isinstance(intrs, torch.Tensor):
+            intrs = intrs.to(device)
+        else:
+            intrs = torch.from_numpy(intrs).to(device) if intrs is not None else None
         extrs = np.linalg.inv(data_npz_load["extrinsics"])
         extrs = extrs[::fps]
+        if isinstance(extrs, torch.Tensor):
+            extrs = extrs.to(device)
+        else:
+            extrs = torch.from_numpy(extrs).to(device) if extrs is not None else None
         unc_metric = None
     elif args.data_type == "RGB":
         vid_dir = os.path.join(args.data_dir, f"{args.video_name}.mp4")
@@ -58,21 +74,23 @@ if __name__ == "__main__":
 
         # process the image tensor
         video_tensor = preprocess_image(video_tensor)[None]
+        video_tensor = video_tensor.to(device)
         with torch.no_grad():
-            with torch.cuda.amp.autocast(dtype=torch.bfloat16):
+            # Use bfloat16 for both CUDA and CPU (CPU autocast supports bfloat16 and float16)
+            autocast_dtype = torch.bfloat16
+            with torch.autocast(device_type=device, dtype=autocast_dtype):
                 # Predict attributes including cameras, depth maps, and point maps.
-                predictions = vggt4track_model(video_tensor.cuda()/255)
+                predictions = vggt4track_model(video_tensor/255)
                 extrinsic, intrinsic = predictions["poses_pred"], predictions["intrs"]
                 depth_map, depth_conf = predictions["points_map"][..., 2], predictions["unc_metric"]
         
-        depth_tensor = depth_map.squeeze().cpu().numpy()
-        extrs = np.eye(4)[None].repeat(len(depth_tensor), axis=0)
-        extrs = extrinsic.squeeze().cpu().numpy()
-        intrs = intrinsic.squeeze().cpu().numpy()
+        depth_tensor = depth_map.squeeze()
+        extrs = extrinsic.squeeze()
+        intrs = intrinsic.squeeze()
         video_tensor = video_tensor.squeeze()
         #NOTE: 20% of the depth is not reliable
         # threshold = depth_conf.squeeze()[0].view(-1).quantile(0.6).item()
-        unc_metric = depth_conf.squeeze().cpu().numpy() > 0.5
+        unc_metric = depth_conf.squeeze() > 0.5
 
         data_npz_load = {}
     
@@ -103,7 +121,7 @@ if __name__ == "__main__":
     model.spatrack.track_num = args.vo_points
     
     model.eval()
-    model.to("cuda")
+    model.to(device)
     viser = Visualizer(save_dir=out_dir, grayscale=True, 
                      fps=10, pad_value=0, tracks_leave_trace=5)
     
@@ -116,7 +134,7 @@ if __name__ == "__main__":
         frame_W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     else:
         frame_H, frame_W = video_tensor.shape[2:]
-    grid_pts = get_points_on_a_grid(grid_size, (frame_H, frame_W), device="cpu")
+    grid_pts = get_points_on_a_grid(grid_size, (frame_H, frame_W), device=device)
     
     # Sample mask values at grid points and filter out points where mask=0
     if os.path.exists(mask_dir):
@@ -127,7 +145,9 @@ if __name__ == "__main__":
     query_xyt = torch.cat([torch.zeros_like(grid_pts[:, :, :1]), grid_pts], dim=2)[0].numpy()
 
     # Run model inference
-    with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
+    # Use bfloat16 for both CUDA and CPU (CPU autocast supports bfloat16 and float16)
+    autocast_dtype = torch.bfloat16
+    with torch.autocast(device_type=device, dtype=autocast_dtype):
         (
             c2w_traj, intrs, point_map, conf_depth,
             track3d_pred, track2d_pred, vis_pred, conf_pred, video

@@ -15,7 +15,6 @@ import torch.nn.functional as F
 import torchvision.models as tvm
 from einops import rearrange
 from torch import Tensor
-from torch.cuda.amp import autocast
 from torch.utils.checkpoint import checkpoint
 
 from models.monoD.depth_anything.dpt import DPTHead, DPTHeadEnc
@@ -116,7 +115,12 @@ class Attention(nn.Module):
         k = k.reshape(B, N2, h, C // h).permute(0, 2, 1, 3)
         v = v.reshape(B, N2, h, C // h).permute(0, 2, 1, 3)
 
-        with torch.autocast("cuda", enabled=True, dtype=torch.bfloat16):
+        # Get device from input tensor
+        device = x.device
+        device_type = "cuda" if device.type == "cuda" else "cpu"
+        # Use bfloat16 for both CUDA and CPU (CPU autocast supports bfloat16 and float16)
+        autocast_dtype = torch.bfloat16
+        with torch.autocast(device_type=device_type, enabled=True, dtype=autocast_dtype):
             if self.flash==False:
                 sim = (q @ k.transpose(-2, -1)) * self.scale
                 if attn_bias is not None:
@@ -143,7 +147,10 @@ class VGG19(nn.Module):
         self.amp_dtype = amp_dtype
 
     def forward(self, x, **kwargs):
-        with torch.autocast("cuda", enabled=self.amp, dtype = self.amp_dtype):
+        # Get device from input tensor
+        device = x.device
+        device_type = "cuda" if device.type == "cuda" else "cpu"
+        with torch.autocast(device_type=device_type, enabled=self.amp, dtype=self.amp_dtype):
             feats = {}
             scale = 1
             for layer in self.layers:
@@ -284,12 +291,15 @@ class CrossAttnBlock(nn.Module):
         )
         self.ckpt_fwd = ckpt_fwd
     def forward(self, x, context):
+        # Get device from input tensor
+        device = x.device
+        device_type = "cuda" if device.type == "cuda" else "cpu"
         if self.ckpt_fwd:
-            with autocast():
+            with torch.autocast(device_type=device_type):
                 x = x + checkpoint(self.cross_attn,
                                     self.norm1(x), self.norm_context(context), use_reentrant=False)
         else:
-            with autocast():
+            with torch.autocast(device_type=device_type):
                 x = x + self.cross_attn(
                     self.norm1(x), self.norm_context(context)
                 )

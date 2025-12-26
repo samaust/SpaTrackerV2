@@ -72,8 +72,11 @@ class VGGT4Track(nn.Module, PyTorchModelHubMixin):
             aggregated_tokens_list, patch_start_idx = self.aggregator(images_proc)
 
         predictions = {}
+        
+        # Get device from model parameters
+        device = next(self.parameters()).device
 
-        with torch.cuda.amp.autocast(enabled=False):
+        with torch.autocast(device_type=device, enabled=False):
             if self.camera_head is not None:
                 pose_enc_list = self.camera_head(aggregated_tokens_list)
                 predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration

@@ -740,7 +740,7 @@ class MyTransformerHead(nn.Module):
     def forward(self, x):
         
         
-        x=torch.cat((x,torch.ones(x.shape[0],x.shape[1],1,x.shape[3]).cuda()),dim=2)
+        x=torch.cat((x,torch.ones(x.shape[0],x.shape[1],1,x.shape[3], device=x.device)),dim=2)
         
         x=x.transpose(2,3)
         
