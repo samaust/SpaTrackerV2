@@ -6,6 +6,7 @@ import torch.amp
 import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange, repeat
+from tqdm import tqdm
 
 from models.SpaTrackV2.models.blocks import bilinear_sampler
 from models.SpaTrackV2.models.tracker3D.co_tracker.cotracker_base import CoTrackerThreeOffline, get_1d_sincos_pos_embed_from_grid
@@ -710,7 +711,10 @@ class TrackRefiner3D(CoTrackerThreeOffline):
         residual_point = torch.zeros(B, T, 3, self.model_resolution[0]//self.stride,
                                                          self.model_resolution[1]//self.stride, device=device)
 
-        for it in range(iters):
+        # Progress bar for Track3D iterative refinement
+        track3d_pbar = tqdm(range(iters), desc="    Track3D refinement", unit="iter", leave=True)
+        for it in track3d_pbar:
+            track3d_pbar.set_description(f"    Track3D refinement: iteration {it+1}/{iters}")
             # query points scale and shift
             scale_est_query = torch.gather(scale_est, dim=1, index=queries[:,:,None,:1].long())
             shift_est_query = torch.gather(shift_est, dim=1, index=queries[:,:,None,:1].long().repeat(1, 1, 1, 3))

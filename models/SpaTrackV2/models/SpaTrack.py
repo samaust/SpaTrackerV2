@@ -20,6 +20,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange
 from huggingface_hub import PyTorchModelHubMixin  # used for model hub
+from tqdm import tqdm
 import utils3d
 
 from models.monoD.depth_anything_v2.dpt import DepthAnythingV2
@@ -235,8 +236,21 @@ class SpaTrack2(nn.Module, PyTorchModelHubMixin):
         cache = None
         loss = 0.0
 
-        for i in range(B):
+        # Use T_org if provided, otherwise use T
+        total_frames = T_org if T_org is not None else T
+
+        # Create progress bar with frame information
+        pbar = tqdm(range(B), desc="Processing video segments", unit="segment", leave=True)
+        for i in pbar:
             segment = video_unf[i:i+1].to(device)
+            
+            # Calculate current frame range
+            start_frame = i * step_slide
+            end_frame = min(start_frame + window_len, total_frames)
+            current_frames = f"frames {start_frame}-{end_frame-1}/{total_frames}"
+            
+            # Update progress bar description with frame information
+            pbar.set_description(f"Processing segment {i+1}/{B} ({current_frames})")
             # Forward pass through model
             # detect the key points for each frames
                             
@@ -292,6 +306,8 @@ class SpaTrack2(nn.Module, PyTorchModelHubMixin):
             
             kwargs.update({"stage": stage})
             
+            # Update progress bar to show forward pass is running
+            pbar.set_description(f"Processing segment {i+1}/{B} ({current_frames}) - Running forward pass...")
             #TODO: DEBUG
             out = self.forward(segment, pts_q=queries_new,
                                 pts_q_3d=queries_new_3d, overlap_d=overlap_d,
@@ -301,6 +317,8 @@ class SpaTrack2(nn.Module, PyTorchModelHubMixin):
                                 cache=cache, replace_ratio=replace_ratio,
                                 iters_track=iters_track,
                                 **kwargs, annots=annots)
+            # Update progress bar back to normal after forward pass
+            pbar.set_description(f"Processing segment {i+1}/{B} ({current_frames}) - Post-processing...")
             if self.training:
                 loss += out["loss"].squeeze()
 
@@ -420,6 +438,7 @@ class SpaTrack2(nn.Module, PyTorchModelHubMixin):
         B, T, _, H, W = x.shape
         imgs_raw = x.clone()
         # get the video split and features for each segment
+        print(f"  Preprocessing video ({T} frames, {H}x{W})...")
         patch_size, x_resize = self.ProcVid(x)
         x_resize = rearrange(x_resize, "(b t) c h w -> b t c h w", b=B)
         H_resize, W_resize = x_resize.shape[-2:]
@@ -451,7 +470,12 @@ class SpaTrack2(nn.Module, PyTorchModelHubMixin):
                 points_map = []
                 normals = []
                 normals_mask = []
-                for i in range(0, B*T_new, chunk_size):
+                num_chunks = (B*T_new + chunk_size - 1) // chunk_size
+                depth_pbar = tqdm(range(0, B*T_new, chunk_size), desc="  Depth inference", unit="chunk", leave=True, total=num_chunks)
+                for i in depth_pbar:
+                    chunk_start = i
+                    chunk_end = min(i + chunk_size, B*T_new)
+                    depth_pbar.set_description(f"  Depth inference: frames {chunk_start}-{chunk_end-1}/{B*T_new}")
                     output = self.base_model.infer(x_resize_new.view(B*T_new, -1, H_resize, W_resize)[i:i+chunk_size])
                     metric_depth.append(output['depth'])
                     intrs.append(output['intrinsics'])
@@ -474,6 +498,7 @@ class SpaTrack2(nn.Module, PyTorchModelHubMixin):
                 
                 metric_depth = metric_depth.clone()
                 metric_depth[metric_depth == torch.inf] = 0
+                print("  Post-processing depth maps...")
                 _depths = metric_depth[metric_depth > 0].reshape(-1)
                 q25 = torch.kthvalue(_depths, int(0.25 * len(_depths))).values
                 q75 = torch.kthvalue(_depths, int(0.75 * len(_depths))).values
@@ -486,6 +511,7 @@ class SpaTrack2(nn.Module, PyTorchModelHubMixin):
                 )
                 mask_roi = (metric_depth > _depth_roi[0]) & (metric_depth < _depth_roi[1])
                 mask = mask * mask_roi
+                print("  Computing depth edges and point clouds...")
                 mask = mask * (~(utils3d.torch.depth_edge(metric_depth, rtol=0.03, mask=mask.bool()))) * normals_mask[:,None,...]
                 points_map = depth_to_points_colmap(metric_depth.squeeze(1), intrs.view(B*T_new, 3, 3))
                 unc_metric = torch.cat(unc_metric, dim=0).view(B*T_new, 1, H_resize, W_resize).to(x.dtype)

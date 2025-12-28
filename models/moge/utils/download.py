@@ -30,7 +30,7 @@ def download_file(url: str, filepath: Union[str, Path], headers: dict = None, re
 
         # Display a progress bar while downloading  
         with (
-            tqdm(desc=f"Downloading {file_path.name}", total=total_size, unit='B', unit_scale=True, leave=False) as pbar,
+            tqdm(desc=f"Downloading {file_path.name}", total=total_size, unit='B', unit_scale=True, leave=True) as pbar,
             open(file_path, 'ab') as file, 
         ):  
             # Set the initial position of the progress bar  

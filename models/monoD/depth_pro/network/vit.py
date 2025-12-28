@@ -41,7 +41,7 @@ def forward_features_eva_fixed(self, x):
     x, rot_pos_embed = self._pos_embed(x)
     for blk in self.blocks:
         if self.grad_checkpointing:
-            x = checkpoint(blk, x, rot_pos_embed)
+            x = checkpoint(blk, x, rot_pos_embed, use_reentrant=False)
         else:
             x = blk(x, rot_pos_embed)
     x = self.norm(x)

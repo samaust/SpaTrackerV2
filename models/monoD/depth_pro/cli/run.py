@@ -55,7 +55,7 @@ def run(args):
         ax_rgb = fig.add_subplot(121)
         ax_disp = fig.add_subplot(122)
 
-    for image_path in tqdm(image_paths):
+    for image_path in tqdm(image_paths, leave=True):
         # Load image and focal length from exif info (if found.).
         try:
             LOGGER.info(f"Loading image {image_path} ...")

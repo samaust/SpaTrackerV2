@@ -46,7 +46,7 @@ class TrainDataLoaderPipeline:
 
         # Load datasets
         self.datasets = {}
-        for dataset in tqdm(config['datasets'], desc='Loading datasets'):
+        for dataset in tqdm(config['datasets'], desc='Loading datasets', leave=True):
             name = dataset['name']
             content = Path(dataset['path'], dataset.get('index', '.index.txt')).joinpath().read_text()
             filenames = content.splitlines()

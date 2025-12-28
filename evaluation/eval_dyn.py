@@ -55,7 +55,7 @@ if __name__ == "__main__":
     overlap = 16
     non_overlap = wind_size - overlap
     model.S_wind = 500
-    for dyn_check_dir in tqdm.tqdm(dyn_check_list):
+    for dyn_check_dir in tqdm.tqdm(dyn_check_list, leave=True):
 
         img_files = sorted(glob.glob(os.path.join(dyn_check_dir, "dense", "images", "*.png")))
         # fps = max(1, len(img_files) // MAX_LEN)
@@ -75,7 +75,7 @@ if __name__ == "__main__":
         intrs_list = np.zeros((T_vid, 3, 3))
         unc_metric_list = np.zeros((T_vid, H, W))
 
-        for i in tqdm.tqdm(range(wind_num)):
+        for i in tqdm.tqdm(range(wind_num), leave=True):
             start_idx = i * non_overlap
             end_idx = start_idx + wind_size
             video_tensor_i = video_tensor[start_idx:end_idx]

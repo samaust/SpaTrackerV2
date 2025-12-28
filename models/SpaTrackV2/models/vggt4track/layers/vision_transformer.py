@@ -16,6 +16,7 @@ import torch
 import torch.nn as nn
 from torch.utils.checkpoint import checkpoint
 from torch.nn.init import trunc_normal_
+from tqdm import tqdm
 from . import Mlp, PatchEmbed, SwiGLUFFNFused, MemEffAttention, NestedTensorBlock as Block
 
 logger = logging.getLogger("dinov2")
@@ -265,7 +266,7 @@ class DinoVisionTransformer(nn.Module):
 
         x = self.prepare_tokens_with_masks(x, masks)
 
-        for blk in self.blocks:
+        for blk in tqdm(self.blocks, desc="Processing transformer blocks", unit="block", leave=True):
             if self.use_checkpoint:
                 x = checkpoint(blk, x, use_reentrant=self.use_reentrant)
             else:

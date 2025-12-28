@@ -229,7 +229,7 @@ def multithead_execute(inputs: List[Any], num_workers: int, pbar = None):
     if pbar is not None:
         pbar.total = len(inputs) if hasattr(inputs, '__len__') else None
     else:
-        pbar = tqdm(total=len(inputs) if hasattr(inputs, '__len__') else None)
+        pbar = tqdm(total=len(inputs) if hasattr(inputs, '__len__') else None, leave=True)
 
     def decorator(fn: Callable):
         with (

@@ -9,6 +9,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from typing import Optional, Tuple, Union, List, Dict, Any
+from tqdm import tqdm
 
 from models.SpaTrackV2.models.vggt4track.layers import PatchEmbed
 from models.SpaTrackV2.models.vggt4track.layers.block import Block
@@ -241,7 +242,7 @@ class Aggregator(nn.Module):
         global_idx = 0
         output_list = []
 
-        for _ in range(self.aa_block_num):
+        for _ in tqdm(range(self.aa_block_num), desc="Processing attention blocks", unit="block", leave=True):
             for attn_type in self.aa_order:
                 if attn_type == "frame":
                     tokens, frame_idx, frame_intermediates = self._process_frame_attention(

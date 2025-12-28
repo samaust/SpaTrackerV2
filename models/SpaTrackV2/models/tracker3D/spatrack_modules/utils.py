@@ -110,20 +110,62 @@ def weighted_procrustes_torch(X, Y, W=None, RT=None):
     U, S, Vt = torch.linalg.svd(H)  # U/Vt: (B, T, 3, 3)
 
     # Ensure right-handed rotation (det(R) = +1)
-    det = torch.det(torch.matmul(U, Vt))  # (B, T)
+    # Convert to float32 for torch.det() if needed (CPU doesn't support det for float16/bfloat16)
+    matmul_result = torch.matmul(U, Vt)
+    if matmul_result.dtype in (torch.float16, torch.bfloat16) and matmul_result.device.type == "cpu":
+        det = torch.det(matmul_result.float()).to(matmul_result.dtype)
+    else:
+        det = torch.det(matmul_result)  # (B, T)
     Vt_corrected = Vt.clone()
     mask = det < 0
     B_idx, T_idx = torch.nonzero(mask, as_tuple=True)
     Vt_corrected[B_idx, T_idx, -1, :] *= -1  # Flip last row for those needing correction
 
     # Optimal rotation and translation
-    R = torch.matmul(U, Vt_corrected).inverse()  # (B, T, 3, 3)
+    # For Procrustes: R = U @ Vt (not its inverse)
+    # This gives the rotation that transforms X to Y: Y ≈ R @ X + t
+    R = torch.matmul(U, Vt_corrected)  # (B, T, 3, 3)
     t = centroid_Y - torch.matmul(R, centroid_X.unsqueeze(-1)).squeeze(-1)  # (B, T, 3)
     w2c = torch.eye(4, device=device).unsqueeze(0).unsqueeze(0).repeat(B, T, 1, 1)
-    if (torch.det(R) - 1).abs().max() < 1e-3:
-        w2c[:, :, :3, :3] = R
+    # Convert to float32 for torch.det() if needed (CPU doesn't support det for float16/bfloat16)
+    if R.dtype in (torch.float16, torch.bfloat16) and device.type == "cpu":
+        det_R = torch.det(R.float()).to(R.dtype)
+        R_check = R.float()
     else:
-        import pdb; pdb.set_trace()
+        det_R = torch.det(R)
+        R_check = R
+    
+    # Ensure R is a valid rotation matrix (det = 1, orthogonal)
+    # If determinant is not close to 1, re-orthogonalize using SVD
+    invalid_mask = (det_R - 1).abs() > 1e-3
+    if invalid_mask.any():
+        # Re-orthogonalize invalid rotation matrices
+        # Get indices of invalid matrices
+        B_idx, T_idx = torch.nonzero(invalid_mask, as_tuple=True)
+        if len(B_idx) > 0:
+            R_invalid = R_check[B_idx, T_idx]  # (N_invalid, 3, 3)
+            U_fix, _, Vt_fix = torch.linalg.svd(R_invalid)
+            R_fixed = torch.matmul(U_fix, Vt_fix)
+            # Ensure det = 1
+            # Convert to float32 for torch.det() if needed (CPU doesn't support det for float16/bfloat16)
+            if R_fixed.dtype in (torch.float16, torch.bfloat16) and device.type == "cpu":
+                det_fixed = torch.det(R_fixed.float())
+            else:
+                det_fixed = torch.det(R_fixed)
+            neg_det_mask = det_fixed < 0
+            if neg_det_mask.any():
+                U_fix[neg_det_mask, :, -1] *= -1
+                R_fixed = torch.matmul(U_fix, Vt_fix)
+                # Recompute det if we fixed it
+                if R_fixed.dtype in (torch.float16, torch.bfloat16) and device.type == "cpu":
+                    det_fixed = torch.det(R_fixed.float())
+                else:
+                    det_fixed = torch.det(R_fixed)
+            
+            # Update R with fixed values
+            R[B_idx, T_idx] = R_fixed.to(R.dtype)
+    
+    w2c[:, :, :3, :3] = R
     w2c[:, :, :3, 3] = t
     try:
         c2w_traj = torch.inverse(w2c)  # or torch.linalg.inv()
@@ -652,7 +694,12 @@ def global_graph_motion_average(c2w_traj, graph_weight):
     U, _, Vh = torch.linalg.svd(X)  # (B, T, 3, 3)
     R = U @ Vh
     # Step 5: ensure det(R)=1 (right-handed coordinate system)
-    det = torch.linalg.det(R)  # (B, T)
+    # Convert to float32 for torch.linalg.det() if needed (CPU doesn't support det for float16/bfloat16)
+    device = R.device
+    if R.dtype in (torch.float16, torch.bfloat16) and device.type == "cpu":
+        det = torch.linalg.det(R.float()).to(R.dtype)  # (B, T)
+    else:
+        det = torch.linalg.det(R)  # (B, T)
     neg_det_mask = det < 0
     # if det<0, reverse the last column and multiply
     U_flip = U.clone()

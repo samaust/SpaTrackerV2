@@ -261,7 +261,7 @@ def batch_matrix_to_pycolmap(
     extra_params=None,
     cam_tracks_static=None,
     query_pts=None,
-):
+) -> tuple[pycolmap.Reconstruction, list[int], list[dict]]:
     """
     Convert Batched Pytorch Tensors to PyCOLMAP
 
@@ -328,6 +328,18 @@ def batch_matrix_to_pycolmap(
 
     num_points3D = len(valid_idx)
 
+    # Create a shared rig for all frames (simple camera setup)
+    # In newer pycolmap versions, cam_from_world is read-only on Image
+    # We use Rig/Frame approach as a workaround
+    # See: https://github.com/colmap/colmap/issues/3797
+    # See: https://github.com/colmap/colmap/issues/3522
+    # See: https://colmap.github.io/pycolmap/pycolmap.html#pycolmap.Rig
+    
+    # For simplicity for single-camera rigs, use 
+    # rig_id == camera_id
+    # frame_id == image_id 
+    
+    rig = None
     camera = None
     # frame idx
     for fidx in range(N):
@@ -360,24 +372,47 @@ def batch_matrix_to_pycolmap(
                 width=image_size[0],
                 height=image_size[1],
                 params=pycolmap_intri,
-                camera_id=fidx,
-            )
+                camera_id=fidx)
 
-            # add camera
+            # Add camera
             reconstruction.add_camera(camera)
 
-        # set image
+            # Add rig
+            rig = pycolmap.Rig()
+            rig.rig_id = camera.camera_id
+            sensor_t = pycolmap.sensor_t()
+            sensor_t.type = pycolmap.SensorType.CAMERA
+            sensor_t.id = camera.camera_id
+            rig.add_ref_sensor(sensor_t)
+            reconstruction.add_rig(rig)
+        
+        # Create a frame for this image using the rig
+        frame = pycolmap.Frame()
+        frame.frame_id = fidx
+        frame.rig_id = rig.rig_id
+        frame.rig = reconstruction.rig(rig_id=rig.rig_id)
+        
+        # Create image
+        image = pycolmap.Image(
+            image_id=fidx,
+            name=f"image_{fidx}",
+            camera_id=camera.camera_id,
+            frame_id=frame.frame_id)
+        
+        frame.add_data_id(image.data_id)
+        
+        # Set the camera pose using set_cam_from_world
         cam_from_world = pycolmap.Rigid3d(
             pycolmap.Rotation3d(extrinsics[fidx][:3, :3]),
             extrinsics[fidx][:3, 3],
         )  # Rot and Trans
-        image = pycolmap.Image(
-            id=fidx,
-            name=f"image_{fidx}",
+        frame.set_cam_from_world(
             camera_id=camera.camera_id,
-            cam_from_world=cam_from_world,
-        )
-
+            cam_from_world=cam_from_world)
+        
+        # Add frame to reconstruction
+        reconstruction.add_frame(frame)
+        
         points2D_list = []
 
         point2D_idx = 0
@@ -396,25 +431,36 @@ def batch_matrix_to_pycolmap(
                     points2D_list.append(
                         pycolmap.Point2D(point2D_xy, point3D_id)
                     )
-
-                    # add element
-                    track = reconstruction.points3D[point3D_id].track
-                    track.add_element(fidx, point2D_idx)
                     point2D_idx += 1
 
         assert point2D_idx == len(points2D_list)
         try:
-            image.points2D = pycolmap.ListPoint2D(points2D_list)
+            image.points2D = pycolmap.Point2DList(points2D_list)
         except Exception as e:
             print(f"frame {fidx} is out of BA: {e}")
         
-        # add image
+        # add image - this assigns the image_id
         reconstruction.add_image(image)
+        # Get the assigned image_id (in newer pycolmap, use image_id instead of id)
+        image_id = image.image_id
+        
+        # Now add track elements using the assigned image_id
+        point2D_idx = 0
+        for point3D_id in range(1, num_points3D + 1):
+            original_track_idx = valid_idx[point3D_id - 1]
+            if (
+                reconstruction.points3D[point3D_id].xyz < max_points3D_val
+            ).all():
+                if masks[fidx][original_track_idx]:
+                    # add element using the assigned image_id
+                    track = reconstruction.points3D[point3D_id].track
+                    track.add_element(image_id, point2D_idx)
+                    point2D_idx += 1
 
     return reconstruction, valid_idx, extra_residual
 
 def pycolmap_to_batch_matrix(
-    reconstruction, device="cuda", camera_type="SIMPLE_PINHOLE"
+    reconstruction: pycolmap.Reconstruction, device: str = "cuda", camera_type: str = "SIMPLE_PINHOLE"
 ):
     """
     Convert a PyCOLMAP Reconstruction Object to batched PyTorch tensors.
@@ -445,7 +491,7 @@ def pycolmap_to_batch_matrix(
         # Extract and append extrinsics
         pyimg = reconstruction.images[i]
         pycam = reconstruction.cameras[pyimg.camera_id]
-        matrix = pyimg.cam_from_world.matrix()
+        matrix = pyimg.cam_from_world().matrix()
         extrinsics.append(matrix)
 
         # Extract and append intrinsics
@@ -466,7 +512,9 @@ def pycolmap_to_batch_matrix(
 
     return points3D, extrinsics, intrinsics, extra_params
 
-def ba_pycolmap(world_tracks, intrs, c2w_traj, visb, tracks2d, image_size, cam_tracks_static=None, training=True, query_pts=None):
+def ba_pycolmap(
+    world_tracks, intrs, c2w_traj, visb, tracks2d, image_size, cam_tracks_static=None, training=True, query_pts=None
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     world_tracks: 1 1 K 3   this is the coarse 3d tracks in world coordinate  (coarse 3d tracks)
     intrs: B T 3 3   this is the intrinsic matrix
@@ -504,7 +552,18 @@ def ba_pycolmap(world_tracks, intrs, c2w_traj, visb, tracks2d, image_size, cam_t
         for image_id in rec.reg_image_ids():
             ba_config.add_image(image_id)
         # Fix frame 0, i.e, the end frame of the last window
-        ba_config.set_constant_cam_pose(0)
+        # In newer pycolmap versions, use set_constant_rig_from_world_pose instead of set_constant_cam_pose
+        # See: https://github.com/colmap/colmap/pull/3214 and https://github.com/colmap/colmap/pull/3263
+        # Frame IDs are set to fidx (starting from 0) in batch_matrix_to_pycolmap
+        try:
+            ba_config.set_constant_rig_from_world_pose(0)
+        except (AttributeError, TypeError):
+            # Fallback: if the method doesn't exist, try to get frame_id from the first image
+            first_image_id = min(rec.reg_image_ids()) if rec.reg_image_ids() else None
+            if first_image_id is not None:
+                first_image = rec.images[first_image_id]
+                if hasattr(first_image, 'frame_id') and first_image.frame_id is not None:
+                    ba_config.set_constant_rig_from_world_pose(first_image.frame_id)
 
         # fix the 3d points 
         for point3D_id in rec.points3D:
@@ -514,7 +573,7 @@ def ba_pycolmap(world_tracks, intrs, c2w_traj, visb, tracks2d, image_size, cam_t
             else:
                 ba_config.add_variable_point(point3D_id)
                 # ba_config.add_constant_point(point3D_id)
-        if (len(ba_config.variable_point3D_ids) < 50) and (len(ba_config.constant_point3D_ids) < 50):
+        if (ba_config.num_variable_points() < 50) and (ba_config.num_constant_points() < 50):
             return c2w_traj_glob, world_tracks_refine, intrs
         summary = solve_bundle_adjustment(rec, ba_options, ba_config, extra_residual=extra_residual)
         # free the 3d points 
@@ -532,7 +591,3 @@ def ba_pycolmap(world_tracks, intrs, c2w_traj, visb, tracks2d, image_size, cam_t
     intrinsics = intrinsics.to(world_tracks_refine.device).to(world_tracks_refine.dtype)
     # import pdb; pdb.set_trace()
     return c2w_traj_glob, world_tracks_refine, intrinsics
-    
-
-    
-

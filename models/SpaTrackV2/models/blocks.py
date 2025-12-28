@@ -118,7 +118,7 @@ class Attention(nn.Module):
         # Get device from input tensor
         device = x.device
         device_type = "cuda" if device.type == "cuda" else "cpu"
-        # Use bfloat16 for both CUDA and CPU (CPU autocast supports bfloat16 and float16)
+        # Use bfloat16 for both CUDA and CPU (bfloat16 has better CPU hardware support and numerical stability)
         autocast_dtype = torch.bfloat16
         with torch.autocast(device_type=device_type, enabled=True, dtype=autocast_dtype):
             if self.flash==False:
@@ -297,7 +297,7 @@ class CrossAttnBlock(nn.Module):
         if self.ckpt_fwd:
             with torch.autocast(device_type=device_type):
                 x = x + checkpoint(self.cross_attn,
-                                    self.norm1(x), self.norm_context(context), use_reentrant=False)
+                                   self.norm1(x), self.norm_context(context), use_reentrant=False)
         else:
             with torch.autocast(device_type=device_type):
                 x = x + self.cross_attn(

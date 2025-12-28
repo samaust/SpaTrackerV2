@@ -6,7 +6,6 @@
 
 import torch
 import torch.nn as nn
-from torch.utils.checkpoint import checkpoint
 from huggingface_hub import PyTorchModelHubMixin  # used for model hub
 
 from models.SpaTrackV2.models.vggt4track.models.aggregator_front import Aggregator

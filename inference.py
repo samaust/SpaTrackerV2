@@ -1,5 +1,6 @@
 import argparse
 import os
+import sys
 
 import cv2
 import decord
@@ -31,6 +32,15 @@ def parse_args():
 if __name__ == "__main__":
     args = parse_args()
     device = args.device
+    
+    # Configure CPU threading to use all available cores
+    if device == "cpu":
+        import multiprocessing
+        num_threads = multiprocessing.cpu_count()
+        torch.set_num_threads(num_threads)
+        torch.set_num_interop_threads(num_threads)
+        print(f"Using {num_threads} CPU threads for inference")
+    
     out_dir = args.data_dir + "/results"
     # fps
     fps = int(args.fps)
@@ -75,8 +85,9 @@ if __name__ == "__main__":
         # process the image tensor
         video_tensor = preprocess_image(video_tensor)[None]
         video_tensor = video_tensor.to(device)
+        print("Predicting depth maps and camera poses from RGB video...")
         with torch.no_grad():
-            # Use bfloat16 for both CUDA and CPU (CPU autocast supports bfloat16 and float16)
+            # Use bfloat16 for both CUDA and CPU (bfloat16 has better CPU hardware support and numerical stability)
             autocast_dtype = torch.bfloat16
             with torch.autocast(device_type=device, dtype=autocast_dtype):
                 # Predict attributes including cameras, depth maps, and point maps.
@@ -128,8 +139,10 @@ if __name__ == "__main__":
     grid_size = args.grid_size
 
     # get frame H W
-    if video_tensor is  None:
-        cap = cv2.VideoCapture(video_path)
+    if video_tensor is None:
+        # This branch is not used in current code flow, but kept for compatibility
+        vid_dir = os.path.join(args.data_dir, f"{args.video_name}.mp4")
+        cap = cv2.VideoCapture(vid_dir)
         frame_H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         frame_W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     else:
@@ -144,8 +157,28 @@ if __name__ == "__main__":
     
     query_xyt = torch.cat([torch.zeros_like(grid_pts[:, :, :1]), grid_pts], dim=2)[0].numpy()
 
+    # Check if video has enough frames
+    num_frames = len(video_tensor)
+    min_frames_required = 3
+    if num_frames < min_frames_required:
+        print(f"[bold red]Error: Video is too short![/bold red]")
+        print(f"  - Number of frames: {num_frames}")
+        print(f"  - Minimum required: {min_frames_required}")
+        print(f"  - Cause: The tracking algorithm requires at least {min_frames_required} frames")
+        print(f"          to perform jitter detection and temporal smoothing.")
+        if args.data_type == "RGB" and fps > 1:
+            print(f"  - Suggestion: Try reducing --fps (current: {fps}) to include more frames,")
+            print(f"                or use a longer video sequence.")
+        elif args.data_type == "RGBD" and fps > 1:
+            print(f"  - Suggestion: Try reducing --fps (current: {fps}) to include more frames,")
+            print(f"                or use a longer video sequence.")
+        else:
+            print(f"  - Suggestion: Use a longer video sequence with at least {min_frames_required} frames.")
+        sys.exit(1)
+
     # Run model inference
-    # Use bfloat16 for both CUDA and CPU (CPU autocast supports bfloat16 and float16)
+    print(f"Running tracking inference on {num_frames} frames...")
+    # Use bfloat16 for both CUDA and CPU (bfloat16 has better CPU hardware support and numerical stability)
     autocast_dtype = torch.bfloat16
     with torch.autocast(device_type=device, dtype=autocast_dtype):
         (
