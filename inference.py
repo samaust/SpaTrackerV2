@@ -24,6 +24,25 @@ def parse_args():
     parser.add_argument("--grid_size", type=int, default=10)
     parser.add_argument("--vo_points", type=int, default=756)
     parser.add_argument("--fps", type=int, default=1)
+    parser.add_argument(
+        "--save_max_size",
+        type=int,
+        default=336,
+        help="Max side length (H/W) for saved video/depth in result.npz; set <0 to disable downscaling",
+    )
+    parser.add_argument(
+        "--rgb_preprocess",
+        type=str,
+        default="crop",
+        choices=["crop", "pad", "none"],
+        help="Preprocess RGB frames before depth/pose prediction and tracking (default matches original behavior)",
+    )
+    parser.add_argument(
+        "--rgb_target_size",
+        type=int,
+        default=518,
+        help="Target size used by --rgb_preprocess crop/pad (default matches original behavior)",
+    )
     parser.add_argument("--device", type=str, default="cuda", choices=["cuda", "cpu"],
                         help="Device to use for inference: 'cuda' or 'cpu'")
     args = parser.parse_args()
@@ -82,8 +101,15 @@ if __name__ == "__main__":
         video_tensor = torch.from_numpy(video_reader.get_batch(range(len(video_reader))).asnumpy()).permute(0, 3, 1, 2)  # Convert to tensor and permute to (N, C, H, W)
         video_tensor = video_tensor[::fps].float()
 
-        # process the image tensor
-        video_tensor = preprocess_image(video_tensor)[None]
+        # process the image tensor (default matches original behavior)
+        if args.rgb_preprocess != "none":
+            video_tensor = preprocess_image(
+                video_tensor,
+                mode=args.rgb_preprocess,
+                target_size=args.rgb_target_size,
+            )[None]
+        else:
+            video_tensor = video_tensor[None]
         video_tensor = video_tensor.to(device)
         print("Predicting depth maps and camera poses from RGB video...")
         with torch.no_grad():
@@ -192,23 +218,24 @@ if __name__ == "__main__":
                             support_frame=len(video_tensor)-1, replace_ratio=0.2) 
         
         # resize the results to avoid too large I/O Burden
-        # depth and image, the maximum side is 336
-        max_size = 336
-        h, w = video.shape[2:]
-        scale = min(max_size / h, max_size / w)
-        if scale < 1:
-            new_h, new_w = int(h * scale), int(w * scale)
-            video = T.Resize((new_h, new_w))(video)
-            video_tensor = T.Resize((new_h, new_w))(video_tensor)
-            point_map = T.Resize((new_h, new_w))(point_map)
-            conf_depth = T.Resize((new_h, new_w))(conf_depth)
-            track2d_pred[...,:2] = track2d_pred[...,:2] * scale
-            intrs[:,:2,:] = intrs[:,:2,:] * scale
-            if depth_tensor is not None:
-                if isinstance(depth_tensor, torch.Tensor):
-                    depth_tensor = T.Resize((new_h, new_w))(depth_tensor)
-                else:
-                    depth_tensor = T.Resize((new_h, new_w))(torch.from_numpy(depth_tensor))
+        # depth and image, the maximum side is --save_max_size (default 336); set <0 to disable
+        max_size = int(args.save_max_size)
+        if max_size >= 0:
+            h, w = video.shape[2:]
+            scale = min(max_size / h, max_size / w)
+            if scale < 1:
+                new_h, new_w = int(h * scale), int(w * scale)
+                video = T.Resize((new_h, new_w))(video)
+                video_tensor = T.Resize((new_h, new_w))(video_tensor)
+                point_map = T.Resize((new_h, new_w))(point_map)
+                conf_depth = T.Resize((new_h, new_w))(conf_depth)
+                track2d_pred[...,:2] = track2d_pred[...,:2] * scale
+                intrs[:,:2,:] = intrs[:,:2,:] * scale
+                if depth_tensor is not None:
+                    if isinstance(depth_tensor, torch.Tensor):
+                        depth_tensor = T.Resize((new_h, new_w))(depth_tensor)
+                    else:
+                        depth_tensor = T.Resize((new_h, new_w))(torch.from_numpy(depth_tensor))
 
         if viz:
             viser.visualize(video=video[None],
