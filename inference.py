@@ -25,6 +25,12 @@ def parse_args():
     parser.add_argument("--vo_points", type=int, default=756)
     parser.add_argument("--fps", type=int, default=1)
     parser.add_argument(
+        "--max_frames",
+        type=int,
+        default=-1,
+        help="After applying --fps, keep only the first N frames; set <0 to keep all frames",
+    )
+    parser.add_argument(
         "--save_max_size",
         type=int,
         default=336,
@@ -63,6 +69,7 @@ if __name__ == "__main__":
     out_dir = args.data_dir + "/results"
     # fps
     fps = int(args.fps)
+    max_frames = int(args.max_frames)
     mask_dir = args.data_dir + f"/{args.video_name}.png"
     
     vggt4track_model = VGGT4Track.from_pretrained("Yuxihenry/SpatialTrackerV2_Front")
@@ -76,20 +83,28 @@ if __name__ == "__main__":
         video_tensor = data_npz_load["video"] * 255
         video_tensor = torch.from_numpy(video_tensor)
         video_tensor = video_tensor[::fps].to(device)
+        if max_frames >= 0:
+            video_tensor = video_tensor[:max_frames]
         depth_tensor = data_npz_load["depths"]
         depth_tensor = depth_tensor[::fps]
+        if max_frames >= 0:
+            depth_tensor = depth_tensor[:max_frames]
         if isinstance(depth_tensor, torch.Tensor):
             depth_tensor = depth_tensor.to(device)
         else:
             depth_tensor = torch.from_numpy(depth_tensor).to(device) if depth_tensor is not None else None
         intrs = data_npz_load["intrinsics"]
         intrs = intrs[::fps]
+        if max_frames >= 0:
+            intrs = intrs[:max_frames]
         if isinstance(intrs, torch.Tensor):
             intrs = intrs.to(device)
         else:
             intrs = torch.from_numpy(intrs).to(device) if intrs is not None else None
         extrs = np.linalg.inv(data_npz_load["extrinsics"])
         extrs = extrs[::fps]
+        if max_frames >= 0:
+            extrs = extrs[:max_frames]
         if isinstance(extrs, torch.Tensor):
             extrs = extrs.to(device)
         else:
@@ -100,6 +115,8 @@ if __name__ == "__main__":
         video_reader = decord.VideoReader(vid_dir)
         video_tensor = torch.from_numpy(video_reader.get_batch(range(len(video_reader))).asnumpy()).permute(0, 3, 1, 2)  # Convert to tensor and permute to (N, C, H, W)
         video_tensor = video_tensor[::fps].float()
+        if max_frames >= 0:
+            video_tensor = video_tensor[:max_frames]
 
         # process the image tensor (default matches original behavior)
         if args.rgb_preprocess != "none":
