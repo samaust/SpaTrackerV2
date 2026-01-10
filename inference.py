@@ -111,7 +111,7 @@ if __name__ == "__main__":
         mask = cv2.resize(mask, (video_tensor.shape[3], video_tensor.shape[2]))
         mask = mask.sum(axis=-1)>0
     else:
-        mask = np.ones_like(video_tensor[0,0].numpy())>0
+        mask = np.ones_like(video_tensor[0,0].cpu().numpy())>0
         
     # get all data pieces
     viz = True
@@ -155,7 +155,7 @@ if __name__ == "__main__":
         mask_values = mask[grid_pts_int[...,1], grid_pts_int[...,0]]
         grid_pts = grid_pts[:, mask_values]
     
-    query_xyt = torch.cat([torch.zeros_like(grid_pts[:, :, :1]), grid_pts], dim=2)[0].numpy()
+    query_xyt = torch.cat([torch.zeros_like(grid_pts[:, :, :1]), grid_pts], dim=2)[0].cpu().numpy()
 
     # Check if video has enough frames
     num_frames = len(video_tensor)
@@ -215,8 +215,15 @@ if __name__ == "__main__":
                                 tracks=track2d_pred[None][...,:2],
                                 visibility=vis_pred[None],filename="test")
 
-        # save as the tapip3d format   
-        data_npz_load["coords"] = (torch.einsum("tij,tnj->tni", c2w_traj[:,:3,:3], track3d_pred[:,:,:3].cpu()) + c2w_traj[:,:3,3][:,None,:]).numpy()
+        # save as the tapip3d format
+        # Ensure tensors are on CPU before einsum/numpy conversion.
+        c2w_traj_cpu = c2w_traj.detach().cpu()
+        track3d_cpu = track3d_pred[:, :, :3].detach().cpu()
+        coords_world = (
+            torch.einsum("tij,tnj->tni", c2w_traj_cpu[:, :3, :3], track3d_cpu)
+            + c2w_traj_cpu[:, :3, 3][:, None, :]
+        )
+        data_npz_load["coords"] = coords_world.float().numpy()
         data_npz_load["extrinsics"] = torch.inverse(c2w_traj).cpu().numpy()
         data_npz_load["intrinsics"] = intrs.cpu().numpy()
         depth_save = point_map[:,2,...]

@@ -203,50 +203,31 @@ class SpatTrackCost_dynamic(pyceres.CostFunction):
 def solve_bundle_adjustment(reconstruction, ba_options,
                                 ba_config=None, extra_residual=None):
     """
-    Perform bundle adjustment optimization (compatible with pycolmap 0.5+)
+    Perform bundle adjustment optimization.
     
     Args:
         reconstruction: pycolmap.Reconstruction object
         ba_options: pycolmap.BundleAdjustmentOptions object 
         ba_config: pycolmap.BundleAdjustmentConfig object (optional)
     """
-    # Alternatively, you can customize the existing problem or options as:
-    # import pyceres
+    # NOTE: Newer pycolmap builds expose `BundleAdjuster.problem` as a raw `ceres::Problem`
+    # which is not necessarily bound to Python (pybind11 raises "Unregistered type:
+    # ceres::Problem"). Avoid accessing `.problem` from Python and let pycolmap drive Ceres.
+    if extra_residual is not None:
+        logging.warning(
+            "Ignoring extra_residual: current pycolmap bindings do not expose a usable Ceres Problem handle."
+        )
+
     bundle_adjuster = pycolmap.create_default_bundle_adjuster(
         ba_options, ba_config, reconstruction
     )
-    solver_options = ba_options.create_solver_options(
-        ba_config, bundle_adjuster.problem
-    )
-    summary = pyceres.SolverSummary()
-    solver_options = efficient_solver(solver_options)
-    problem = bundle_adjuster.problem
-    # problem = pyceres.Problem() 
-    # if (extra_residual is not None):
-    #     observed_depths = []
-    #     quaternions = []
-    #     translations = []
-    #     points3d = []
-    #     for res_ in extra_residual:
-    #         point_id_i = res_["point3D_id"]
-    #         for img_id_i, obs_depth_i in zip(res_["image_ids"], res_["observed_depth"]):
-    #             if obs_depth_i > 0:
-    #                 observed_depths.append(obs_depth_i)
-    #                 quaternions.append(reconstruction.images[img_id_i].cam_from_world.rotation.quat)
-    #                 translations.append(reconstruction.images[img_id_i].cam_from_world.translation)
-    #                 points3d.append(reconstruction.points3D[point_id_i].xyz)
-    #     pyceres.add_spatrack_static_problem(
-    #         problem,
-    #         observed_depths,
-    #         quaternions,
-    #         translations,
-    #         points3d,
-    #         huber_loss_delta=5.0
-    #     )
 
-    pyceres.solve(solver_options, problem, summary)
-    
-    return summary
+    if hasattr(bundle_adjuster, "solve"):
+        return bundle_adjuster.solve()
+
+    # Fallback for older bindings: run BA through the functional API (no summary available).
+    pycolmap.bundle_adjustment(reconstruction, ba_options)
+    return pyceres.SolverSummary()
 
 def batch_matrix_to_pycolmap(
     points3d,
