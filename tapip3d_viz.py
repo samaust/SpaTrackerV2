@@ -13,13 +13,29 @@ from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from socketserver import ThreadingTCPServer
 from tempfile import TemporaryDirectory
+from urllib.parse import unquote, urlparse
+import posixpath
 
 import cv2
 import numpy as np
 from einops import rearrange
 
 viz_html_path = Path(__file__).parent / "viz.html"
+viz_libs_path = Path(__file__).parent / "viz_libs"
 DEFAULT_PORT = 8000
+
+class Tapip3DVizHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, directory=None, viz_libs_dir=None, **kwargs):
+        self._viz_libs_dir = Path(viz_libs_dir).resolve() if viz_libs_dir else None
+        super().__init__(*args, directory=directory, **kwargs)
+
+    def translate_path(self, path):
+        parsed = urlparse(path)
+        clean_path = posixpath.normpath(unquote(parsed.path))
+        if self._viz_libs_dir and (clean_path == "/viz_libs" or clean_path.startswith("/viz_libs/")):
+            rel = clean_path[len("/viz_libs/") :] if clean_path != "/viz_libs" else ""
+            return str((self._viz_libs_dir / rel).resolve())
+        return super().translate_path(path)
 
 def compress_and_write(filename, header, blob):
     header_bytes = json.dumps(header).encode("utf-8")
@@ -29,7 +45,7 @@ def compress_and_write(filename, header, blob):
         f.write(header_bytes)
         f.write(blob)
 
-def process_point_cloud_data(npz_file, output_file, static_html_file=None, width=256, height=192, fps=4):
+def process_point_cloud_data(npz_file, output_file, static_html_file=None, width=256, height=192, fps=4, copy_viz_libs=False):
     fixed_size = (width, height)
     
     data = np.load(npz_file)
@@ -141,6 +157,22 @@ def process_point_cloud_data(npz_file, output_file, static_html_file=None, width
         
         with open(static_html_file, "w", encoding="utf-8") as f:
                 f.write(injected_html)
+
+        if copy_viz_libs:
+            if not viz_libs_path.exists():
+                raise FileNotFoundError(
+                    f"Missing local viz dependencies folder: {viz_libs_path}. "
+                    "Expected JS files under viz_libs/."
+                )
+            static_dir = Path(static_html_file).resolve().parent
+            shutil.copytree(viz_libs_path, static_dir / "viz_libs", dirs_exist_ok=True)
+        else:
+            static_dir = Path(static_html_file).resolve().parent
+            if not (static_dir / "viz_libs").exists() and not viz_libs_path.exists():
+                raise FileNotFoundError(
+                    f"Missing local viz dependencies folder: {viz_libs_path}. "
+                    "Expected JS files under viz_libs/."
+                )
         
 
     return None
@@ -153,6 +185,7 @@ def main():
     parser.add_argument('--fps', type=int, default=4, help='Base frame rate for playback')
     parser.add_argument('--port', '-p', type=int, default=DEFAULT_PORT, help=f'Port to serve the visualization (default: {DEFAULT_PORT})')
     parser.add_argument('--static-html', '-s', type=str, default=None, help='Path to the static HTML file')
+    parser.add_argument('--copy-viz-libs', action='store_true', help='Copy viz_libs next to --static-html output')
     
     args = parser.parse_args()
     
@@ -164,18 +197,27 @@ def main():
             args.static_html,
             width=args.width,
             height=args.height,
-            fps=args.fps
+            fps=args.fps,
+            copy_viz_libs=args.copy_viz_libs
         )
         if args.static_html is not None:
             return
         shutil.copy(viz_html_path, temp_path / "index.html")
-        
-        os.chdir(temp_path)
+        if not viz_libs_path.exists():
+            raise FileNotFoundError(
+                f"Missing local viz dependencies folder: {viz_libs_path}. "
+                "Expected JS files under viz_libs/."
+            )
         
         host = "0.0.0.0"
         port = int(args.port)
         
-        Handler = SimpleHTTPRequestHandler
+        Handler = lambda *h_args, **h_kwargs: Tapip3DVizHandler(
+            *h_args,
+            directory=str(temp_path),
+            viz_libs_dir=str(viz_libs_path),
+            **h_kwargs,
+        )
         httpd = None
 
         try:

@@ -103,6 +103,16 @@ python inference.py --data_type="RGBD" --data_dir="assets/example1" --video_name
 ### Visualize your results
 Guidance will be displayed in the terminal after running `inference.py`.
 
+To visualize a saved `.npz` result:
+```bash
+python tapip3d_viz.py examples/results/result.npz
+```
+
+To export a portable static HTML (embeds `data.bin`) and copy the local JS dependencies next to it:
+```bash
+python tapip3d_viz.py examples/results/result.npz --static-html examples/results/static_viz.html --copy-viz-libs
+```
+
 ## 🌟 Recommended: Gradio Demo with SAM 🌟
 Please follow the instructions in the [app_3rd README](app_3rd/README.md) to configure the dependencies. Then, install the required packages: 
 ```
@@ -112,5 +122,4 @@ Our Gradio demo enables users to easily track points on the target object. Just 
 ```
 python app.py
 ```
-
 

@@ -28,7 +28,7 @@
       overflow: hidden;
       background: var(--bg);
       color: var(--text);
-      font-family: 'Inter', sans-serif;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     
@@ -122,7 +122,7 @@
       align-items: center;
       justify-content: center;
       transition: background 0.2s, transform 0.2s;
-      font-family: 'Inter', sans-serif;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
       font-weight: 500;
       font-size: 6px;
     }
@@ -145,7 +145,7 @@
       padding: 4px 6px;
       border-radius: 3px;
       cursor: pointer;
-      font-family: 'Inter', sans-serif;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
       font-size: 6px;
     }
     
@@ -566,10 +566,6 @@
   </style>
 </head>
 <body>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  
   <div id="canvas-container"></div>
   
   <div id="ui-container">
@@ -725,15 +721,15 @@
   </div>
 
   <!-- Libraries -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.132.2/build/three.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.132.2/examples/js/controls/OrbitControls.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dat.gui@0.7.7/build/dat.gui.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.132.2/examples/js/lines/LineSegmentsGeometry.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.132.2/examples/js/lines/LineGeometry.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.132.2/examples/js/lines/LineMaterial.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.132.2/examples/js/lines/LineSegments2.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.132.2/examples/js/lines/Line2.js"></script>
+  <script src="viz_libs/pako/2.1.0/pako.min.js"></script>
+  <script src="viz_libs/three/0.132.2/three.min.js"></script>
+  <script src="viz_libs/three/0.132.2/examples/js/controls/OrbitControls.js"></script>
+  <script src="viz_libs/dat.gui/0.7.7/dat.gui.min.js"></script>
+  <script src="viz_libs/three/0.132.2/examples/js/lines/LineSegmentsGeometry.js"></script>
+  <script src="viz_libs/three/0.132.2/examples/js/lines/LineGeometry.js"></script>
+  <script src="viz_libs/three/0.132.2/examples/js/lines/LineMaterial.js"></script>
+  <script src="viz_libs/three/0.132.2/examples/js/lines/LineSegments2.js"></script>
+  <script src="viz_libs/three/0.132.2/examples/js/lines/Line2.js"></script>
   
   <script>
     class PointCloudVisualizer {
