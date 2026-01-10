@@ -610,7 +610,7 @@
         <h3>Point Cloud</h3>
         <div class="slider-container">
           <label for="point-size">Size</label>
-          <input type="range" id="point-size" min="0.005" max="0.1" step="0.005" value="0.03">
+          <input type="range" id="point-size" min="0.001" max="0.1" step="0.001" value="0.001">
         </div>
         <div class="slider-container">
           <label for="point-opacity">Opacity</label>
@@ -644,7 +644,7 @@
         </div>
         <div class="slider-container">
           <label for="trajectory-ball-size">Ball Size</label>
-          <input type="range" id="trajectory-ball-size" min="0.005" max="0.05" step="0.001" value="0.02">
+          <input type="range" id="trajectory-ball-size" min="0.001" max="0.05" step="0.001" value="0.001">
         </div>
         <div class="slider-container">
           <label for="trajectory-history">History Frames</label>
@@ -941,16 +941,16 @@
           const urlParams = new URLSearchParams(window.location.search);
           const dataPath = urlParams.get('data') || '';
           
-          const defaultSettings = {
-            pointSize: 0.03,
-            pointOpacity: 1.0,
-            showTrajectory: true,
-            trajectoryLineWidth: 2.5,
-            trajectoryBallSize: 0.015,
-            trajectoryHistory: 0,
-            showCameraFrustum: true,
-            frustumSize: 0.2
-          };
+	          const defaultSettings = {
+	            pointSize: 0.001,
+	            pointOpacity: 1.0,
+	            showTrajectory: true,
+	            trajectoryLineWidth: 2.5,
+	            trajectoryBallSize: 0.001,
+	            trajectoryHistory: 0,
+	            showCameraFrustum: true,
+	            frustumSize: 0.2
+	          };
           
           if (!dataPath) {
             this.defaultSettings = defaultSettings;
@@ -991,16 +991,16 @@
         } catch (error) {
           console.error("Error loading default settings:", error);
           
-          this.defaultSettings = {
-            pointSize: 0.03,
-            pointOpacity: 1.0,
-            showTrajectory: true,
-            trajectoryLineWidth: 2.5,
-            trajectoryBallSize: 0.015,
-            trajectoryHistory: 0,
-            showCameraFrustum: true,
-            frustumSize: 0.2
-          };
+	          this.defaultSettings = {
+	            pointSize: 0.001,
+	            pointOpacity: 1.0,
+	            showTrajectory: true,
+	            trajectoryLineWidth: 2.5,
+	            trajectoryBallSize: 0.001,
+	            trajectoryHistory: 0,
+	            showCameraFrustum: true,
+	            frustumSize: 0.2
+	          };
           
           this.applyDefaultSettings();
         }
