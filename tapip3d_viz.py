@@ -23,6 +23,7 @@ from einops import rearrange
 viz_html_path = Path(__file__).parent / "viz.html"
 viz_libs_path = Path(__file__).parent / "viz_libs"
 DEFAULT_PORT = 8000
+DEFAULT_HOST = "127.0.0.1"
 
 class Tapip3DVizHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, directory=None, viz_libs_dir=None, **kwargs):
@@ -183,6 +184,7 @@ def main():
     parser.add_argument('--width', '-W', type=int, default=256, help='Target width')
     parser.add_argument('--height', '-H', type=int, default=192, help='Target height')
     parser.add_argument('--fps', type=int, default=4, help='Base frame rate for playback')
+    parser.add_argument('--host', type=str, default=DEFAULT_HOST, help=f'Host/interface to bind (default: {DEFAULT_HOST})')
     parser.add_argument('--port', '-p', type=int, default=DEFAULT_PORT, help=f'Port to serve the visualization (default: {DEFAULT_PORT})')
     parser.add_argument('--static-html', '-s', type=str, default=None, help='Path to the static HTML file')
     parser.add_argument('--copy-viz-libs', action='store_true', help='Copy viz_libs next to --static-html output')
@@ -209,7 +211,7 @@ def main():
                 "Expected JS files under viz_libs/."
             )
         
-        host = "0.0.0.0"
+        host = str(args.host)
         port = int(args.port)
         
         Handler = lambda *h_args, **h_kwargs: Tapip3DVizHandler(

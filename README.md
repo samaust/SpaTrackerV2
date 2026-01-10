@@ -108,9 +108,15 @@ To visualize a saved `.npz` result:
 python tapip3d_viz.py examples/results/result.npz
 ```
 
+To enable WebXR/VR debug logs in the browser console, add `?vrdebug=1` to the viewer URL (e.g. `http://127.0.0.1:8000/?vrdebug=1`).
+
 To export a portable static HTML (embeds `data.bin`) and copy the local JS dependencies next to it:
 ```bash
 python tapip3d_viz.py examples/results/result.npz --static-html examples/results/static_viz.html --copy-viz-libs
+
+To bind to a specific interface/IP (e.g. only local machine), use `--host`:
+
+`python tapip3d_viz.py examples/results/result.npz --host 127.0.0.1`
 ```
 
 ## 🌟 Recommended: Gradio Demo with SAM 🌟
@@ -122,4 +128,3 @@ Our Gradio demo enables users to easily track points on the target object. Just 
 ```
 python app.py
 ```
-

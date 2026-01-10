@@ -588,6 +588,10 @@
       
       <div id="playback-controls">
         <button id="speed-btn" class="control-btn">1x</button>
+        <button id="vr-btn" class="control-btn" style="display: none;">
+          <span id="vr-btn-label">VR</span>
+          <span class="tooltip" id="vr-btn-tooltip">Enter VR</span>
+        </button>
       </div>
     </div>
     
@@ -722,16 +726,25 @@
 
   <!-- Libraries -->
   <script src="viz_libs/pako/2.1.0/pako.min.js"></script>
-  <script src="viz_libs/three/0.132.2/three.min.js"></script>
-  <script src="viz_libs/three/0.132.2/examples/js/controls/OrbitControls.js"></script>
   <script src="viz_libs/dat.gui/0.7.7/dat.gui.min.js"></script>
-  <script src="viz_libs/three/0.132.2/examples/js/lines/LineSegmentsGeometry.js"></script>
-  <script src="viz_libs/three/0.132.2/examples/js/lines/LineGeometry.js"></script>
-  <script src="viz_libs/three/0.132.2/examples/js/lines/LineMaterial.js"></script>
-  <script src="viz_libs/three/0.132.2/examples/js/lines/LineSegments2.js"></script>
-  <script src="viz_libs/three/0.132.2/examples/js/lines/Line2.js"></script>
-  
-  <script>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./viz_libs/three/0.182.0/build/three.module.js",
+        "three/addons/": "./viz_libs/three/0.182.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { Line2 } from 'three/addons/lines/Line2.js';
+    import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+    import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+    import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+
     class PointCloudVisualizer {
       constructor() {
         this.data = null;
@@ -770,7 +783,8 @@
           showSettingsBtn: document.getElementById('show-settings-btn'),
           enableKeepHistory: document.getElementById('enable-keep-history'),
           historyStride: document.getElementById('history-stride'),
-          whiteBackground: document.getElementById('white-background')
+          whiteBackground: document.getElementById('white-background'),
+          vrBtn: document.getElementById('vr-btn')
         };
         
         this.scene = null;
@@ -778,6 +792,7 @@
         this.renderer = null;
         this.controls = null;
         this.pointCloud = null;
+        this.pointCloudMaterial = null;
         this.trajectories = [];
         this.cameraFrustum = null;
         
@@ -786,12 +801,139 @@
         this.historyTrajectories = [];
         this.historyFrames = [];
         this.maxHistoryFrames = 20;
+
+        this.userRig = null;
+        this.contentGroup = null;
+        this.vr = {
+          session: null,
+          deadzone: 0.15,
+          moveSpeed: 1.5,
+          turnSpeed: 1.6,
+          debug: new URLSearchParams(window.location.search).has('vrdebug'),
+          controllers: {
+            left: null,
+            right: null
+          },
+          buttons: {
+            aWasPressed: false
+          },
+          laser: {
+            maxDistance: 10,
+            hitPoint: new THREE.Vector3()
+          }
+        };
+        this._renderLoopStarted = false;
+        this._lastRenderTime = null;
+        this._debugLast = {};
+        this.raycaster = new THREE.Raycaster();
+        this.raycaster.params.Points.threshold = 0.03;
+        this.vr.grab = {
+          left: {
+            active: false,
+            hadHit: false,
+            startControllerMatrix: new THREE.Matrix4(),
+            startContentMatrix: new THREE.Matrix4(),
+            startContentScale: new THREE.Vector3(1, 1, 1)
+          },
+          right: {
+            active: false,
+            hadHit: false,
+            startControllerMatrix: new THREE.Matrix4(),
+            startContentMatrix: new THREE.Matrix4(),
+            startContentScale: new THREE.Vector3(1, 1, 1)
+          },
+          dual: {
+            active: false,
+            startDistance: 0,
+            startScale: new THREE.Vector3(1, 1, 1),
+            startPos: new THREE.Vector3(),
+            startPivot: new THREE.Vector3(),
+            startQuat: new THREE.Quaternion()
+          }
+        };
         
         this.initThreeJS();
         this.loadDefaultSettings().then(() => {
           this.initEventListeners();
           this.loadData();
         });
+      }
+
+      computePointScaleForCamera(camera) {
+        if (!this.renderer || !camera || !camera.projectionMatrix) return 1.0;
+        const size = this.renderer.getSize(new THREE.Vector2());
+        const pixelRatio = this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1.0;
+        const projY = camera.projectionMatrix.elements[5] || 1.0;
+        return 0.5 * size.y * pixelRatio * projY;
+      }
+
+      updatePointMaterialScales() {
+        if (!this.renderer) return;
+        const xrCam = (this.renderer.xr && this.renderer.xr.isPresenting) ? this.renderer.xr.getCamera(this.camera) : null;
+        const activeCamera = (xrCam && xrCam.cameras && xrCam.cameras.length) ? xrCam.cameras[0] : (xrCam || this.camera);
+        const scale = this.computePointScaleForCamera(activeCamera);
+
+        if (this.pointCloudMaterial && this.pointCloudMaterial.uniforms && this.pointCloudMaterial.uniforms.uScale) {
+          this.pointCloudMaterial.uniforms.uScale.value = scale;
+        }
+
+        if (this.historyPointClouds && this.historyPointClouds.length) {
+          this.historyPointClouds.forEach((pc) => {
+            const mat = pc && pc.material;
+            if (mat && mat.uniforms && mat.uniforms.uScale) {
+              mat.uniforms.uScale.value = scale;
+            }
+          });
+        }
+      }
+
+      createUnlitPointMaterial({ opacity, size }) {
+        const material = new THREE.ShaderMaterial({
+          uniforms: {
+            uOpacity: { value: opacity },
+            uSize: { value: size },
+            uScale: { value: 1.0 },
+            uSizeAttenuation: { value: true }
+          },
+          vertexShader: `
+            attribute vec3 color;
+            varying vec3 vColor;
+            uniform float uSize;
+            uniform float uScale;
+            uniform bool uSizeAttenuation;
+            void main() {
+              vColor = color;
+              vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+              gl_Position = projectionMatrix * mvPosition;
+              if (uSizeAttenuation) {
+                gl_PointSize = uSize * (uScale / max(0.0001, -mvPosition.z));
+              } else {
+                gl_PointSize = uSize * uScale;
+              }
+            }
+          `,
+          fragmentShader: `
+            varying vec3 vColor;
+            uniform float uOpacity;
+            vec3 srgbToLinear(vec3 c) {
+              bvec3 cutoff = lessThanEqual(c, vec3(0.04045));
+              vec3 lower = c / 12.92;
+              vec3 higher = pow((c + 0.055) / 1.055, vec3(2.4));
+              return mix(higher, lower, vec3(cutoff));
+            }
+            void main() {
+              vec2 c = gl_PointCoord - vec2(0.5);
+              if (dot(c, c) > 0.25) discard;
+              // Input colors come from 8-bit video (sRGB); convert to linear before writing.
+              gl_FragColor = vec4(srgbToLinear(vColor), uOpacity);
+            }
+          `,
+          transparent: true,
+          depthWrite: true
+        });
+
+        material.toneMapped = false;
+        return material;
       }
       
       async loadDefaultSettings() {
@@ -910,13 +1052,20 @@
         
         this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 10000);
         this.camera.position.set(0, 0, 0);
+
+        this.userRig = new THREE.Group();
+        this.scene.add(this.userRig);
+
+        this.contentGroup = new THREE.Group();
+        this.scene.add(this.contentGroup);
         
         this.renderer = new THREE.WebGLRenderer({ antialias: true });
         this.renderer.setPixelRatio(window.devicePixelRatio);
         this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.xr.enabled = true;
         document.getElementById('canvas-container').appendChild(this.renderer.domElement);
         
-        this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
+        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
         this.controls.enableDamping = true;
         this.controls.dampingFactor = 0.05;
         this.controls.target.set(0, 0, 0);
@@ -930,6 +1079,83 @@
         const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
         directionalLight.position.set(1, 1, 1);
         this.scene.add(directionalLight);
+
+        this.setActiveCamera(this.camera);
+        this.initVR();
+      }
+
+      setActiveCamera(camera) {
+        if (!camera) return;
+
+        // Detach any existing camera object from the rig/scene.
+        if (this.camera && this.camera !== camera && this.camera.parent) {
+          this.camera.parent.remove(this.camera);
+        }
+
+        // Detach the new camera from any previous parent before attaching to rig.
+        if (camera.parent) {
+          camera.parent.remove(camera);
+        }
+
+        this.camera = camera;
+
+        if (this.userRig) {
+          this.userRig.add(this.camera);
+        } else if (this.scene) {
+          this.scene.add(this.camera);
+        }
+
+        if (this.controls) {
+          this.controls.object = this.camera;
+          this.controls.update();
+        }
+      }
+
+      initVR() {
+        if (!this.ui.vrBtn) return;
+
+        const vrBtn = this.ui.vrBtn;
+        const vrTooltip = document.getElementById('vr-btn-tooltip');
+        const vrLabel = document.getElementById('vr-btn-label');
+
+        const setEnabled = (enabled, tooltipText) => {
+          vrBtn.disabled = !enabled;
+          vrBtn.style.opacity = enabled ? '1' : '0.6';
+          vrBtn.style.cursor = enabled ? 'pointer' : 'not-allowed';
+          if (vrTooltip) vrTooltip.textContent = tooltipText;
+          if (vrLabel) vrLabel.textContent = 'VR';
+        };
+
+        vrBtn.style.display = 'flex';
+        setEnabled(false, 'Checking VR…');
+
+        const showXRBlockedMessage = (message) => {
+          if (!this.ui.statusBar) return;
+          this.ui.statusBar.textContent = message;
+          this.ui.statusBar.classList.remove('hidden');
+          setTimeout(() => this.ui.statusBar.classList.add('hidden'), 6000);
+        };
+
+        if (!window.isSecureContext) {
+          setEnabled(false, 'WebXR requires a secure origin (HTTPS)');
+          showXRBlockedMessage('VR blocked: WebXR requires HTTPS (or enable an insecure-origin flag in the headset browser).');
+          return;
+        }
+
+        if (!('xr' in navigator) || !navigator.xr) {
+          setEnabled(false, 'WebXR not available in this browser');
+          return;
+        }
+
+        navigator.xr.isSessionSupported('immersive-vr').then((supported) => {
+          if (!supported) {
+            setEnabled(false, 'VR not supported');
+            return;
+          }
+          setEnabled(true, 'Enter VR');
+        }).catch(() => {
+          setEnabled(false, 'VR not supported');
+        });
       }
       
       initEventListeners() {
@@ -1035,6 +1261,10 @@
           this.ui.whiteBackground.addEventListener('change', () => {
             this.toggleBackground();
           });
+        }
+
+        if (this.ui.vrBtn) {
+          this.ui.vrBtn.addEventListener('click', () => this.toggleVR());
         }
       }
       
@@ -1182,17 +1412,14 @@
         
         const pointSize = parseFloat(this.ui.pointSize.value) || this.defaultSettings.pointSize;
         const pointOpacity = parseFloat(this.ui.pointOpacity.value) || this.defaultSettings.pointOpacity;
-        
-        const material = new THREE.PointsMaterial({
-          size: pointSize,
-          vertexColors: true,
-          transparent: true,
-          opacity: pointOpacity,
-          sizeAttenuation: true
-        });
-        
-        this.pointCloud = new THREE.Points(geometry, material);
-        this.scene.add(this.pointCloud);
+
+        this.pointCloudMaterial = this.createUnlitPointMaterial({ opacity: pointOpacity, size: pointSize });
+        this.pointCloud = new THREE.Points(geometry, this.pointCloudMaterial);
+        this.pointCloud.castShadow = false;
+        this.pointCloud.receiveShadow = false;
+        (this.contentGroup || this.scene).add(this.pointCloud);
+
+        this.updatePointMaterialScales();
       }
       
       initTrajectories() {
@@ -1240,9 +1467,9 @@
 
             // Create a pool of line segment objects
             for (let j = 0; j < maxHistory - 1; j++) {
-                const lineGeometry = new THREE.LineGeometry();
+                const lineGeometry = new LineGeometry();
                 lineGeometry.setPositions([0, 0, 0, 0, 0, 0]); 
-                const lineMaterial = new THREE.LineMaterial({
+                const lineMaterial = new LineMaterial({
                     color: palette[i],
                     linewidth: lineWidth,
                     resolution: resolution,
@@ -1250,7 +1477,7 @@
                     depthWrite: false, // Correctly handle transparency
                     opacity: 0
                 });
-                const segment = new THREE.Line2(lineGeometry, lineMaterial);
+                const segment = new Line2(lineGeometry, lineMaterial);
                 segment.frustumCulled = false;
                 segment.visible = false; // Start with all segments hidden
                 trajectoryGroup.add(segment);
@@ -1264,7 +1491,7 @@
                 color: palette[i]
             };
             
-            this.scene.add(trajectoryGroup);
+            (this.contentGroup || this.scene).add(trajectoryGroup);
             this.trajectories.push(trajectoryGroup);
         }
         
@@ -1561,10 +1788,23 @@
         
         const size = parseFloat(this.ui.pointSize.value);
         const opacity = parseFloat(this.ui.pointOpacity.value);
-        
-        this.pointCloud.material.size = size;
-        this.pointCloud.material.opacity = opacity;
-        this.pointCloud.material.needsUpdate = true;
+
+        const mat = this.pointCloud.material;
+        if (mat && mat.uniforms && mat.uniforms.uSize && mat.uniforms.uOpacity) {
+          mat.uniforms.uSize.value = size;
+          mat.uniforms.uOpacity.value = opacity;
+        }
+
+        if (this.historyPointClouds && this.historyPointClouds.length) {
+          this.historyPointClouds.forEach((pc) => {
+            if (!pc || !pc.material || !pc.material.uniforms) return;
+            if (pc.material.uniforms.uSize) pc.material.uniforms.uSize.value = size;
+            // Keep history opacity at 0.5
+            if (pc.material.uniforms.uOpacity) pc.material.uniforms.uOpacity.value = 0.5;
+          });
+        }
+
+        this.updatePointMaterialScales();
         
         this.updatePointCloud(this.currentFrame);
       }
@@ -1627,6 +1867,8 @@
             }
           });
         }
+
+        this.updatePointMaterialScales();
       }
       
       startAnimation() {
@@ -1642,18 +1884,26 @@
         document.getElementById('play-icon').style.display = 'none';
         document.getElementById('pause-icon').style.display = 'block';
         
-        this.animate();
+        this.ensureRenderLoop();
       }
       
-      animate() {
-        requestAnimationFrame(() => this.animate());
-        
+      ensureRenderLoop() {
+        if (!this.renderer || this._renderLoopStarted) return;
+        this._renderLoopStarted = true;
+        this.renderer.setAnimationLoop((t, frame) => this.renderFrame(t, frame));
+      }
+
+      renderFrame(timeMs, xrFrame) {
+        if (this._lastRenderTime === null) this._lastRenderTime = timeMs;
+        const deltaSec = Math.min(0.1, Math.max(0, (timeMs - this._lastRenderTime) / 1000));
+        this._lastRenderTime = timeMs;
+
         if (this.controls) {
           this.controls.update();
         }
         
         if (this.isPlaying && this.data) {
-          const now = performance.now();
+          const now = timeMs;
           const delta = (now - this.lastFrameTime) / 1000;
           
           const framesToAdvance = Math.floor(delta * this.config.baseFrameRate * this.playbackSpeed);
@@ -1663,9 +1913,653 @@
             this.updatePointCloud(this.currentFrame);
           }
         }
+
+        if (this.renderer && this.renderer.xr && this.renderer.xr.isPresenting) {
+          this.updateVRLocomotion(deltaSec);
+          this.updateVRGrab(deltaSec, xrFrame);
+          this.updateVRLaser(deltaSec);
+          this.updateVRButtons(deltaSec);
+        }
+
+        this.updatePointMaterialScales();
         
         if (this.renderer && this.scene && this.camera) {
           this.renderer.render(this.scene, this.camera);
+        }
+      }
+
+      deadzoneAxis(value) {
+        const dz = this.vr.deadzone || 0.0;
+        return Math.abs(value) < dz ? 0 : value;
+      }
+
+      debugLogEvery(key, intervalMs, ...args) {
+        if (!this.vr.debug) return;
+        const now = performance.now();
+        const last = this._debugLast[key] || 0;
+        if (now - last < intervalMs) return;
+        this._debugLast[key] = now;
+        // eslint-disable-next-line no-console
+        console.log(...args);
+      }
+
+      getBestStickAxes(gamepad) {
+        if (!gamepad || !Array.isArray(gamepad.axes)) return { x: 0, y: 0 };
+        const axes = gamepad.axes;
+        const candidates = [];
+        if (axes.length >= 2) candidates.push({ x: axes[0], y: axes[1] });
+        if (axes.length >= 4) candidates.push({ x: axes[2], y: axes[3] });
+        if (candidates.length === 0) return { x: 0, y: 0 };
+        candidates.sort((a, b) => (Math.abs(b.x) + Math.abs(b.y)) - (Math.abs(a.x) + Math.abs(a.y)));
+        return candidates[0];
+      }
+
+      updateVRLocomotion(deltaSec) {
+        const session = this.renderer.xr.getSession ? this.renderer.xr.getSession() : null;
+        if (!session || !this.userRig) return;
+
+        let leftSource = null;
+        let rightSource = null;
+        const gamepadSources = [];
+
+        for (const source of session.inputSources) {
+          if (!source || !source.gamepad) continue;
+          gamepadSources.push(source);
+          if (source.handedness === 'left') leftSource = source;
+          if (source.handedness === 'right') rightSource = source;
+        }
+
+        this.debugLogEvery(
+          'xr-sources',
+          1000,
+          '[VR] isPresenting=',
+          !!(this.renderer.xr && this.renderer.xr.isPresenting),
+          'inputSources=',
+          session.inputSources ? session.inputSources.length : 0,
+          'gamepadSources=',
+          gamepadSources.length,
+          'handed=',
+          {
+            left: leftSource ? leftSource.handedness : null,
+            right: rightSource ? rightSource.handedness : null
+          }
+        );
+
+        if ((!leftSource || !rightSource) && gamepadSources.length >= 1) {
+          // Some browsers/devices may not provide handedness; fall back to first two sources.
+          if (!leftSource) leftSource = gamepadSources[0] || null;
+          if (!rightSource) rightSource = gamepadSources[1] || null;
+        }
+
+        if (gamepadSources.length === 0 && !this.vr._warnedNoControllers) {
+          this.vr._warnedNoControllers = true;
+          if (this.ui.statusBar) {
+            this.ui.statusBar.textContent = "VR: controllers not detected (no gamepads in XR input sources)";
+            this.ui.statusBar.classList.remove('hidden');
+            setTimeout(() => this.ui.statusBar.classList.add('hidden'), 5000);
+          }
+          this.debugLogEvery('xr-no-controllers', 1, '[VR] No controller gamepads detected in XR inputSources');
+        }
+
+        const allAxesNearZero = (gamepad) => {
+          if (!gamepad || !Array.isArray(gamepad.axes) || gamepad.axes.length === 0) return true;
+          for (let i = 0; i < gamepad.axes.length; i++) {
+            const v = gamepad.axes[i];
+            if (Number.isFinite(v) && Math.abs(v) > 0.001) return false;
+          }
+          return true;
+        };
+
+        const leftGamepad = leftSource ? leftSource.gamepad : null;
+        const rightGamepad = rightSource ? rightSource.gamepad : null;
+
+        let leftPad = leftGamepad;
+        let rightPad = rightGamepad;
+
+        // Fallback: some runtimes expose button/axis state better via the Gamepad API.
+        if ((leftPad || rightPad) && allAxesNearZero(leftPad) && allAxesNearZero(rightPad) && navigator.getGamepads) {
+          const gps = Array.from(navigator.getGamepads()).filter(Boolean);
+          if (gps.length >= 2) {
+            leftPad = leftPad || gps[0];
+            rightPad = rightPad || gps[1];
+            this.debugLogEvery(
+              'gp-fallback',
+              1000,
+              '[VR] Using navigator.getGamepads() fallback',
+              gps.map(g => ({ id: g.id, axes: Array.from(g.axes || []), buttons: g.buttons ? g.buttons.length : 0 }))
+            );
+          } else {
+            this.debugLogEvery('gp-fallback0', 1000, '[VR] navigator.getGamepads() count=', gps.length);
+          }
+        }
+
+        const fmtAxes = (axes) => Array.from(axes || []).map(v => (Number.isFinite(v) ? Number(v.toFixed(3)) : v));
+
+        if (leftPad) {
+          const leftAxes = this.getBestStickAxes(leftPad);
+          const strafe = this.deadzoneAxis(leftAxes.x);
+          const forward = this.deadzoneAxis(-leftAxes.y);
+
+          this.debugLogEvery(
+            'xr-left',
+            250,
+            '[VR] left gamepad:',
+            { id: leftPad.id, axes: fmtAxes(leftPad.axes), buttons: leftPad.buttons ? leftPad.buttons.length : 0 },
+            'chosenAxes=',
+            leftAxes
+          );
+
+          if (strafe !== 0 || forward !== 0) {
+            const xrCamera = this.renderer.xr.getCamera(this.camera);
+            const forwardDir = new THREE.Vector3();
+            xrCamera.getWorldDirection(forwardDir);
+            forwardDir.y = 0;
+            if (forwardDir.lengthSq() > 0) forwardDir.normalize();
+
+            const rightDir = new THREE.Vector3().crossVectors(forwardDir, new THREE.Vector3(0, 1, 0)).normalize();
+            const moveDir = new THREE.Vector3()
+              .addScaledVector(forwardDir, forward)
+              .addScaledVector(rightDir, strafe);
+
+            if (moveDir.lengthSq() > 0) {
+              moveDir.normalize().multiplyScalar(this.vr.moveSpeed * deltaSec);
+              this.userRig.position.add(moveDir);
+            }
+          }
+        }
+
+        if (rightPad) {
+          const rightAxes = this.getBestStickAxes(rightPad);
+          const turn = this.deadzoneAxis(-rightAxes.x);
+
+          this.debugLogEvery(
+            'xr-right',
+            250,
+            '[VR] right gamepad:',
+            { id: rightPad.id, axes: fmtAxes(rightPad.axes), buttons: rightPad.buttons ? rightPad.buttons.length : 0 },
+            'chosenAxes=',
+            rightAxes
+          );
+
+          if (turn !== 0) {
+            this.userRig.rotation.y += turn * this.vr.turnSpeed * deltaSec;
+          }
+        }
+      }
+
+      getVRControllerWorldMatrix(source, xrFrame) {
+        if (!source || !xrFrame) return null;
+        const referenceSpace = this.renderer.xr.getReferenceSpace ? this.renderer.xr.getReferenceSpace() : null;
+        if (!referenceSpace) return null;
+
+        // Prefer gripSpace for stable controller pose; fall back to targetRaySpace.
+        const space = source.gripSpace || source.targetRaySpace;
+        if (!space) return null;
+
+        const pose = xrFrame.getPose(space, referenceSpace);
+        if (!pose) return null;
+
+        const m = new THREE.Matrix4();
+        m.fromArray(pose.transform.matrix);
+        return m;
+      }
+
+      getVRGrabPressed(gamepad) {
+        if (!gamepad || !gamepad.buttons) return false;
+        // xr-standard: squeeze/grip is typically button[1] on Touch controllers.
+        const b1 = gamepad.buttons[1] && gamepad.buttons[1].pressed;
+        const b2 = gamepad.buttons[2] && gamepad.buttons[2].pressed;
+        return !!(b1 || b2);
+      }
+
+      updateVRGrab(_deltaSec, xrFrame) {
+        if (!this.renderer || !this.renderer.xr || !this.renderer.xr.isPresenting) return;
+        if (!this.contentGroup || !xrFrame) return;
+
+        // Prefer three.js controller objects (already include userRig/world transforms).
+        const leftCtl = this.vr.controllers && this.vr.controllers.left ? this.vr.controllers.left.controller : null;
+        const rightCtl = this.vr.controllers && this.vr.controllers.right ? this.vr.controllers.right.controller : null;
+        const leftSource = this.vr.controllers && this.vr.controllers.left ? this.vr.controllers.left.source : null;
+        const rightSource = this.vr.controllers && this.vr.controllers.right ? this.vr.controllers.right.source : null;
+
+        const leftPressed = leftSource && leftSource.gamepad ? this.getVRGrabPressed(leftSource.gamepad) : false;
+        const rightPressed = rightSource && rightSource.gamepad ? this.getVRGrabPressed(rightSource.gamepad) : false;
+
+        const leftMatrix = leftCtl ? leftCtl.matrixWorld : null;
+        const rightMatrix = rightCtl ? rightCtl.matrixWorld : null;
+
+        if (leftMatrix || rightMatrix) {
+          this.userRig.updateMatrixWorld(true);
+          this._updateVRGrabHands({ leftPressed, rightPressed, leftMatrix, rightMatrix });
+          return;
+        }
+
+        // Fallback path: derive pose directly from XRFrame.
+        const session = this.renderer.xr.getSession ? this.renderer.xr.getSession() : null;
+        if (!session) return;
+
+        let leftSrc = null;
+        let rightSrc = null;
+        for (const source of session.inputSources) {
+          if (!source || !source.gamepad) continue;
+          if (source.handedness === 'left') leftSrc = source;
+          if (source.handedness === 'right') rightSrc = source;
+        }
+
+        const lp = leftSrc && leftSrc.gamepad ? this.getVRGrabPressed(leftSrc.gamepad) : false;
+        const rp = rightSrc && rightSrc.gamepad ? this.getVRGrabPressed(rightSrc.gamepad) : false;
+
+        let lm = leftSrc ? this.getVRControllerWorldMatrix(leftSrc, xrFrame) : null;
+        let rm = rightSrc ? this.getVRControllerWorldMatrix(rightSrc, xrFrame) : null;
+        if (!lm && !rm) return;
+
+        if (this.userRig) {
+          this.userRig.updateMatrixWorld(true);
+          if (lm) lm = lm.premultiply(this.userRig.matrixWorld);
+          if (rm) rm = rm.premultiply(this.userRig.matrixWorld);
+        }
+
+        this._updateVRGrabHands({ leftPressed: lp, rightPressed: rp, leftMatrix: lm, rightMatrix: rm });
+      }
+
+      _raycastPointCloud(origin, forward) {
+        if (!this.pointCloud) return null;
+        this.raycaster.set(origin, forward);
+        this.raycaster.camera = (this.renderer.xr && this.renderer.xr.isPresenting)
+          ? this.renderer.xr.getCamera(this.camera)
+          : this.camera;
+
+        try {
+          const hits = this.raycaster.intersectObject(this.pointCloud, true);
+          return (hits && hits.length) ? hits[0] : null;
+        } catch (e) {
+          this.debugLogEvery('vr-grab-raycast-error', 1000, '[VR] grab raycast error', e);
+          return null;
+        }
+      }
+
+      _updateSingleHandGrab(hand, controllerMatrix, grabPressed) {
+        if (!controllerMatrix) return;
+        const state = this.vr.grab[hand];
+        if (!state) return;
+
+        const origin = new THREE.Vector3();
+        const controllerQuat = new THREE.Quaternion();
+        const controllerScale = new THREE.Vector3();
+        controllerMatrix.decompose(origin, controllerQuat, controllerScale);
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(controllerQuat).normalize();
+
+        if (grabPressed && !state.active) {
+          const hit = this._raycastPointCloud(origin, forward);
+          state.hadHit = !!hit;
+          if (!hit) return;
+
+          state.active = true;
+          state.startControllerMatrix.copy(controllerMatrix);
+          state.startContentMatrix.copy(this.contentGroup.matrixWorld);
+          state.startContentScale.copy(this.contentGroup.scale);
+          this.debugLogEvery('vr-grab-start-' + hand, 1, '[VR] grab start ' + hand, { distance: hit.distance });
+        }
+
+        if (!grabPressed && state.active) {
+          state.active = false;
+          state.hadHit = false;
+          this.debugLogEvery('vr-grab-end-' + hand, 1, '[VR] grab end ' + hand);
+          return;
+        }
+
+        if (!state.active) return;
+
+        const delta = new THREE.Matrix4()
+          .copy(controllerMatrix)
+          .multiply(new THREE.Matrix4().copy(state.startControllerMatrix).invert());
+
+        const newWorld = new THREE.Matrix4().copy(delta).multiply(state.startContentMatrix);
+        const newPos = new THREE.Vector3();
+        const newQuat = new THREE.Quaternion();
+        const newScale = new THREE.Vector3();
+        newWorld.decompose(newPos, newQuat, newScale);
+
+        this.contentGroup.position.copy(newPos);
+        this.contentGroup.quaternion.copy(newQuat);
+        this.contentGroup.scale.copy(state.startContentScale);
+      }
+
+      _startDualGrab(leftMatrix, rightMatrix) {
+        const dual = this.vr.grab.dual;
+        if (!dual || !leftMatrix || !rightMatrix) return;
+
+        const lOrigin = new THREE.Vector3();
+        const lQuat = new THREE.Quaternion();
+        const lScale = new THREE.Vector3();
+        leftMatrix.decompose(lOrigin, lQuat, lScale);
+        const lDir = new THREE.Vector3(0, 0, -1).applyQuaternion(lQuat).normalize();
+
+        const rOrigin = new THREE.Vector3();
+        const rQuat = new THREE.Quaternion();
+        const rScale = new THREE.Vector3();
+        rightMatrix.decompose(rOrigin, rQuat, rScale);
+        const rDir = new THREE.Vector3(0, 0, -1).applyQuaternion(rQuat).normalize();
+
+        const lHit = this._raycastPointCloud(lOrigin, lDir);
+        const rHit = this._raycastPointCloud(rOrigin, rDir);
+        if (!lHit || !rHit || !lHit.point || !rHit.point) return;
+
+        const startPivot = new THREE.Vector3().copy(lHit.point).add(rHit.point).multiplyScalar(0.5);
+        const dist = lHit.point.distanceTo(rHit.point);
+        if (!Number.isFinite(dist) || dist < 1e-6) return;
+
+        dual.active = true;
+        dual.startDistance = dist;
+        dual.startScale.copy(this.contentGroup.scale);
+        dual.startPos.copy(this.contentGroup.position);
+        dual.startPivot.copy(startPivot);
+        dual.startQuat.copy(this.contentGroup.quaternion);
+
+        this.debugLogEvery('vr-grab-dual-start', 1, '[VR] dual grab start (scale)', { startDistance: dist });
+      }
+
+      _endDualGrab() {
+        const dual = this.vr.grab.dual;
+        if (!dual || !dual.active) return;
+        dual.active = false;
+        this.debugLogEvery('vr-grab-dual-end', 1, '[VR] dual grab end');
+      }
+
+      _updateDualGrab(leftMatrix, rightMatrix) {
+        const dual = this.vr.grab.dual;
+        if (!dual || !dual.active || !leftMatrix || !rightMatrix) return;
+
+        const lOrigin = new THREE.Vector3();
+        const lQuat = new THREE.Quaternion();
+        const lScale = new THREE.Vector3();
+        leftMatrix.decompose(lOrigin, lQuat, lScale);
+        const lDir = new THREE.Vector3(0, 0, -1).applyQuaternion(lQuat).normalize();
+
+        const rOrigin = new THREE.Vector3();
+        const rQuat = new THREE.Quaternion();
+        const rScale = new THREE.Vector3();
+        rightMatrix.decompose(rOrigin, rQuat, rScale);
+        const rDir = new THREE.Vector3(0, 0, -1).applyQuaternion(rQuat).normalize();
+
+        const lHit = this._raycastPointCloud(lOrigin, lDir);
+        const rHit = this._raycastPointCloud(rOrigin, rDir);
+        if (!lHit || !rHit || !lHit.point || !rHit.point) return;
+
+        const pivot = new THREE.Vector3().copy(lHit.point).add(rHit.point).multiplyScalar(0.5);
+        const dist = lHit.point.distanceTo(rHit.point);
+        if (!Number.isFinite(dist) || dist < 1e-6) return;
+
+        const factorRaw = dist / Math.max(1e-6, dual.startDistance);
+        const factor = Math.min(20.0, Math.max(0.05, factorRaw));
+
+        // Scale about the midpoint between the two hit points (touch-like pinch behavior).
+        // Keep rotation fixed, but translate so the scaling pivot follows the controllers.
+        const rel = new THREE.Vector3().copy(dual.startPos).sub(dual.startPivot).multiplyScalar(factor);
+        this.contentGroup.position.copy(pivot).add(rel);
+        this.contentGroup.quaternion.copy(dual.startQuat);
+        this.contentGroup.scale.copy(dual.startScale).multiplyScalar(factor);
+      }
+
+      _updateVRGrabHands({ leftPressed, rightPressed, leftMatrix, rightMatrix }) {
+        const leftState = this.vr.grab.left;
+        const rightState = this.vr.grab.right;
+        const dual = this.vr.grab.dual;
+
+        // Dual-grab mode: transform derived from both controller positions.
+        if (dual.active) {
+          if (!leftPressed || !rightPressed) {
+            this._endDualGrab();
+            leftState.active = false;
+            rightState.active = false;
+            // Allow single-hand grab to start immediately after ending dual mode.
+          }
+          if (dual.active) {
+            this._updateDualGrab(leftMatrix, rightMatrix);
+            return;
+          }
+        }
+
+        // If both grips are held, try to start dual pinch-scale (requires both rays hitting the pointcloud).
+        if (leftPressed && rightPressed && leftMatrix && rightMatrix && !dual.active) {
+          // Stop any single-hand grab while attempting dual mode.
+          leftState.active = false;
+          rightState.active = false;
+          this._startDualGrab(leftMatrix, rightMatrix);
+          if (dual.active) return;
+        }
+
+        // Update single-hand states first.
+        this._updateSingleHandGrab('left', leftMatrix, leftPressed);
+        this._updateSingleHandGrab('right', rightMatrix, rightPressed);
+      }
+
+      updateVRLaser(_deltaSec) {
+        if (!this.renderer || !this.renderer.xr || !this.renderer.xr.isPresenting) return;
+        if (!this.pointCloud) return;
+
+        const hands = ['left', 'right'];
+        this.userRig.updateMatrixWorld(true);
+
+        for (const hand of hands) {
+          const ctl = this.vr.controllers ? this.vr.controllers[hand] : null;
+          if (!ctl || !ctl.controller || !ctl.laserLine) continue;
+          ctl.controller.updateMatrixWorld(true);
+
+          const origin = new THREE.Vector3().setFromMatrixPosition(ctl.controller.matrixWorld);
+          const quat = new THREE.Quaternion().setFromRotationMatrix(ctl.controller.matrixWorld);
+          const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(quat).normalize();
+
+          this.raycaster.set(origin, dir);
+          this.raycaster.camera = this.renderer.xr.getCamera(this.camera);
+
+          let hit = null;
+          try {
+            const hits = this.raycaster.intersectObject(this.pointCloud, true);
+            hit = (hits && hits.length) ? hits[0] : null;
+          } catch (e) {
+            this.debugLogEvery('vr-laser-raycast-error', 1000, '[VR] laser raycast error', e);
+            hit = null;
+          }
+
+          const end = new THREE.Vector3();
+          if (hit && hit.point) {
+            end.copy(hit.point);
+            if (ctl.hitMarker) {
+              ctl.hitMarker.visible = true;
+              ctl.hitMarker.position.copy(end);
+            }
+          } else {
+            end.copy(origin).addScaledVector(dir, this.vr.laser.maxDistance);
+            if (ctl.hitMarker) ctl.hitMarker.visible = false;
+          }
+
+          const pos = ctl.laserLine.geometry.attributes.position.array;
+          pos[0] = origin.x; pos[1] = origin.y; pos[2] = origin.z;
+          pos[3] = end.x; pos[4] = end.y; pos[5] = end.z;
+          ctl.laserLine.geometry.attributes.position.needsUpdate = true;
+        }
+      }
+
+      updateVRButtons(_deltaSec) {
+        const right = this.vr.controllers ? this.vr.controllers.right : null;
+        const gamepad = right && right.source && right.source.gamepad ? right.source.gamepad : null;
+        if (!gamepad || !gamepad.buttons || gamepad.buttons.length === 0) return;
+
+        // Meta Quest Touch: A is typically buttons[4] on the right controller (xr-standard mapping).
+        const aPressed = !!(gamepad.buttons[4] && gamepad.buttons[4].pressed);
+        const wasPressed = !!(this.vr.buttons && this.vr.buttons.aWasPressed);
+
+        if (aPressed && !wasPressed) {
+          this.togglePlayback();
+          if (this.ui && this.ui.statusBar) {
+            this.ui.statusBar.textContent = this.isPlaying ? "Play" : "Pause";
+            this.ui.statusBar.classList.remove('hidden');
+            setTimeout(() => this.ui.statusBar.classList.add('hidden'), 800);
+          }
+        }
+
+        this.vr.buttons.aWasPressed = aPressed;
+      }
+
+      setupXRControllers(session) {
+        if (!this.renderer || !this.renderer.xr) return;
+        if (!this.userRig) return;
+
+        if (!this.xrControllerModelFactory) {
+          this.xrControllerModelFactory = new XRControllerModelFactory();
+        }
+
+        const setupIndex = (i) => {
+          const controller = this.renderer.xr.getController(i);
+          const grip = this.renderer.xr.getControllerGrip(i);
+
+          controller.userData.index = i;
+          grip.userData.index = i;
+
+          controller.visible = false;
+          grip.visible = false;
+
+          const controllerModel = this.xrControllerModelFactory.createControllerModel(grip);
+          grip.add(controllerModel);
+
+          grip.addEventListener('connected', (e) => {
+            controller.visible = true;
+            grip.visible = true;
+
+            const handed = e.data && e.data.handedness ? e.data.handedness : 'unknown';
+            controller.userData.handedness = handed;
+            controller.userData.source = e.data || null;
+
+            this.debugLogEvery('xr-connected-' + i, 1, '[VR] controller connected', { index: i, handedness: handed, profiles: e.data && e.data.profiles });
+
+            if (handed === 'right') {
+              this.vr.controllers.right = { controller, grip, source: e.data || null, model: controllerModel };
+              this.attachLaserToController('right');
+            } else if (handed === 'left') {
+              this.vr.controllers.left = { controller, grip, source: e.data || null, model: controllerModel };
+              this.attachLaserToController('left');
+            }
+          });
+
+          grip.addEventListener('disconnected', (e) => {
+            controller.visible = false;
+            grip.visible = false;
+
+            const handed = e.data && e.data.handedness ? e.data.handedness : null;
+            if (handed === 'right') this.vr.controllers.right = null;
+            if (handed === 'left') this.vr.controllers.left = null;
+
+            this.debugLogEvery('xr-disconnected-' + i, 1, '[VR] controller disconnected', { index: i, handedness: handed });
+          });
+
+          this.userRig.add(controller);
+          this.userRig.add(grip);
+        };
+
+        setupIndex(0);
+        setupIndex(1);
+
+        if (session && this.vr.debug) {
+          // eslint-disable-next-line no-console
+          console.log('[VR] controllers setup complete');
+        }
+      }
+
+      attachLaserToController(hand) {
+        const ctl = this.vr.controllers ? this.vr.controllers[hand] : null;
+        if (!ctl || !ctl.controller) return;
+        if (ctl.laserLine) return;
+
+        const laserGeom = new THREE.BufferGeometry();
+        laserGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+        const laserColor = (hand === 'left') ? 0x4da3ff : 0x00ff99;
+        const laserMat = new THREE.LineBasicMaterial({ color: laserColor, transparent: true, opacity: 0.9 });
+        const laserLine = new THREE.Line(laserGeom, laserMat);
+        laserLine.frustumCulled = false;
+        this.scene.add(laserLine);
+
+        const markerGeom = new THREE.SphereGeometry(0.01, 12, 12);
+        const markerMat = new THREE.MeshBasicMaterial({ color: laserColor });
+        const hitMarker = new THREE.Mesh(markerGeom, markerMat);
+        hitMarker.visible = false;
+        hitMarker.frustumCulled = false;
+        (this.contentGroup || this.scene).add(hitMarker);
+
+        ctl.laserLine = laserLine;
+        ctl.hitMarker = hitMarker;
+      }
+
+      async toggleVR() {
+        if (!this.renderer) return;
+        if (!('xr' in navigator)) return;
+
+        const vrBtn = this.ui.vrBtn;
+        const vrTooltip = document.getElementById('vr-btn-tooltip');
+        const vrLabel = document.getElementById('vr-btn-label');
+
+        const setButtonState = (presenting) => {
+          if (!vrBtn) return;
+          if (vrLabel) vrLabel.textContent = presenting ? 'Exit VR' : 'VR';
+          if (vrTooltip) vrTooltip.textContent = presenting ? 'Exit VR' : 'Enter VR';
+          vrBtn.classList.toggle('active', presenting);
+        };
+
+        if (this.vr.session) {
+          try {
+            await this.vr.session.end();
+          } catch (_) {}
+          return;
+        }
+
+        try {
+          this.ensureRenderLoop();
+
+          const session = await navigator.xr.requestSession('immersive-vr', {
+            optionalFeatures: ['local-floor', 'bounded-floor']
+          });
+
+          this.renderer.xr.setReferenceSpaceType('local-floor');
+          await this.renderer.xr.setSession(session);
+
+          this.vr.session = session;
+          if (this.controls) this.controls.enabled = false;
+
+          this.setupXRControllers(session);
+
+          if (this.vr.debug) {
+            // eslint-disable-next-line no-console
+            console.log('[VR] session started', {
+              visibilityState: session.visibilityState,
+              renderState: session.renderState,
+              inputSources: session.inputSources ? session.inputSources.length : 0
+            });
+            session.addEventListener('inputsourceschange', () => {
+              // eslint-disable-next-line no-console
+              console.log('[VR] inputsourceschange', session.inputSources);
+            });
+          }
+
+          setButtonState(true);
+          this.ui.statusBar.textContent = "VR enabled (left stick: move, right stick: turn)";
+          this.ui.statusBar.classList.remove('hidden');
+          setTimeout(() => this.ui.statusBar.classList.add('hidden'), 4000);
+
+          session.addEventListener('end', () => {
+            this.vr.session = null;
+            if (this.controls) this.controls.enabled = true;
+            // Keep objects allocated, but stop the laser visual.
+            if (this.vr.controllers && this.vr.controllers.right && this.vr.controllers.right.laserLine) {
+              this.vr.controllers.right.laserLine.visible = false;
+            }
+            setButtonState(false);
+          }, { once: true });
+        } catch (err) {
+          const message = (err && err.message) ? err.message : String(err);
+          this.ui.statusBar.textContent = `Failed to enter VR: ${message}`;
+          this.ui.statusBar.classList.remove('hidden');
+          setTimeout(() => this.ui.statusBar.classList.add('hidden'), 5000);
+          setButtonState(false);
         }
       }
       
@@ -1674,15 +2568,14 @@
         
         const windowAspect = window.innerWidth / window.innerHeight;
         
-        this.camera = new THREE.PerspectiveCamera(
+        const camera = new THREE.PerspectiveCamera(
           fov,
           windowAspect,
           0.1,
           10000
         );
-        
-        this.controls.object = this.camera;
-        this.controls.update();
+
+        this.setActiveCamera(camera);
         
         this.initCameraFrustum();
       }
@@ -1690,7 +2583,7 @@
       initCameraFrustum() {
         this.cameraFrustum = new THREE.Group();
         
-        this.scene.add(this.cameraFrustum);
+        (this.contentGroup || this.scene).add(this.cameraFrustum);
         
         this.initCameraFrustumGeometry();
         
@@ -1734,19 +2627,19 @@
             vertices[pair[1]].x, vertices[pair[1]].y, vertices[pair[1]].z
           ];
           
-          const lineGeometry = new THREE.LineGeometry();
+          const lineGeometry = new LineGeometry();
           lineGeometry.setPositions(positions);
           
           let color = index < 4 ? colors.edge : colors.ray;
           
-          const lineMaterial = new THREE.LineMaterial({
+          const lineMaterial = new LineMaterial({
             color: color,
             linewidth: 2,
             resolution: resolution,
             dashed: false
           });
           
-          const line = new THREE.Line2(lineGeometry, lineMaterial);
+          const line = new Line2(lineGeometry, lineMaterial);
           this.cameraFrustum.add(line);
         });
       }
@@ -1861,17 +2754,16 @@
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-        
-        const material = new THREE.PointsMaterial({
+
+        const material = this.createUnlitPointMaterial({
           size: parseFloat(this.ui.pointSize.value),
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.5, // Transparent for history
-          sizeAttenuation: true
+          opacity: 0.5
         });
         
         const historyPointCloud = new THREE.Points(geometry, material);
-        this.scene.add(historyPointCloud);
+        historyPointCloud.castShadow = false;
+        historyPointCloud.receiveShadow = false;
+        (this.contentGroup || this.scene).add(historyPointCloud);
         this.historyPointClouds.push(historyPointCloud);
         
         // Update the history point cloud with data
@@ -1973,7 +2865,7 @@
           historyTrajectoryGroup.add(positionMarker);
         }
         
-        this.scene.add(historyTrajectoryGroup);
+        (this.contentGroup || this.scene).add(historyTrajectoryGroup);
         this.historyTrajectories.push(historyTrajectoryGroup);
       }
       
